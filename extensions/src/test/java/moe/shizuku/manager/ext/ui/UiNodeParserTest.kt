@@ -18,19 +18,42 @@ class UiNodeParserTest {
                         "back" to LuaValue.Bool(true),
                         "switch_id" to LuaValue.of("gate"),
                         "switch_checked" to LuaValue.Bool(true),
-                        "filter_button" to LuaValue.map("id" to LuaValue.of("open_filter"), "active_count" to LuaValue.of(2)),
+                        "filter_button" to
+                            LuaValue.map(
+                                "id" to LuaValue.of("open_filter"),
+                                "active_count" to LuaValue.of(2),
+                            ),
                         "display_menu" to
                             LuaValue.map(
                                 "id" to LuaValue.of("sort"),
                                 "selected_order" to LuaValue.of("name"),
-                                "orders" to LuaValue.array(LuaValue.map("value" to LuaValue.of("name"), "label" to LuaValue.of("Name"))),
-                                "switches" to LuaValue.array(LuaValue.map("id" to LuaValue.of("keep"), "label" to LuaValue.of("Keep"), "checked" to LuaValue.Bool(true))),
+                                "orders" to
+                                    LuaValue.array(
+                                        LuaValue.map(
+                                            "value" to LuaValue.of("name"),
+                                            "label" to LuaValue.of("Name"),
+                                        )
+                                    ),
+                                "switches" to
+                                    LuaValue.array(
+                                        LuaValue.map(
+                                            "id" to LuaValue.of("keep"),
+                                            "label" to LuaValue.of("Keep"),
+                                            "checked" to LuaValue.Bool(true),
+                                        )
+                                    ),
                             ),
                     ),
                 "filter_bar" to
                     LuaValue.map(
                         "clear_id" to LuaValue.of("clear_filters"),
-                        "pills" to LuaValue.array(LuaValue.map("id" to LuaValue.of("p1"), "label" to LuaValue.of("Blocked"))),
+                        "pills" to
+                            LuaValue.array(
+                                LuaValue.map(
+                                    "id" to LuaValue.of("p1"),
+                                    "label" to LuaValue.of("Blocked"),
+                                )
+                            ),
                     ),
                 "body" to
                     LuaValue.map(
@@ -42,7 +65,13 @@ class UiNodeParserTest {
                                     "id" to LuaValue.of("row:0:com.example"),
                                     "package_name" to LuaValue.of("com.example"),
                                     "user_id" to LuaValue.of(0),
-                                    "chips" to LuaValue.array(LuaValue.map("text" to LuaValue.of("User"), "emphasis" to LuaValue.of("user"))),
+                                    "chips" to
+                                        LuaValue.array(
+                                            LuaValue.map(
+                                                "text" to LuaValue.of("User"),
+                                                "emphasis" to LuaValue.of("user"),
+                                            )
+                                        ),
                                 )
                             ),
                     ),
@@ -70,7 +99,8 @@ class UiNodeParserTest {
 
     @Test
     fun `bounds excessive nesting depth`() {
-        var node: LuaValue = LuaValue.map("type" to LuaValue.of("empty"), "text" to LuaValue.of("leaf"))
+        var node: LuaValue =
+            LuaValue.map("type" to LuaValue.of("empty"), "text" to LuaValue.of("leaf"))
         repeat(30) {
             node = LuaValue.map("type" to LuaValue.of("column"), "children" to LuaValue.array(node))
         }
@@ -87,7 +117,12 @@ class UiNodeParserTest {
                     "caption" to LuaValue.of("Level"),
                     "detail" to LuaValue.of("80% → 70%"),
                     "tone" to LuaValue.of("tertiary"),
-                    "values" to LuaValue.array(LuaValue.of(80.0), LuaValue.of(Double.NaN), LuaValue.of(70.0)),
+                    "values" to
+                        LuaValue.array(
+                            LuaValue.of(80.0),
+                            LuaValue.of(Double.NaN),
+                            LuaValue.of(70.0),
+                        ),
                 )
             ) as UiNode.Sparkline
         assertEquals(UiTone.TERTIARY, spark.tone)
@@ -125,7 +160,8 @@ class UiNodeParserTest {
                 LuaValue.map(
                     "type" to LuaValue.of("segmented_card"),
                     "tone" to LuaValue.of("error"),
-                    "child" to LuaValue.map("type" to LuaValue.of("note"), "text" to LuaValue.of("Hot")),
+                    "child" to
+                        LuaValue.map("type" to LuaValue.of("note"), "text" to LuaValue.of("Hot")),
                 )
             ) as UiNode.SegmentedCard
         assertEquals(CardTone.ERROR, card.tone)
@@ -142,8 +178,14 @@ class UiNodeParserTest {
                     "options" to
                         LuaValue.Array(
                             listOf(
-                                LuaValue.map("value" to LuaValue.of("speed"), "label" to LuaValue.of("Speed")),
-                                LuaValue.map("value" to LuaValue.of("verify"), "label" to LuaValue.of("Verify")),
+                                LuaValue.map(
+                                    "value" to LuaValue.of("speed"),
+                                    "label" to LuaValue.of("Speed"),
+                                ),
+                                LuaValue.map(
+                                    "value" to LuaValue.of("verify"),
+                                    "label" to LuaValue.of("Verify"),
+                                ),
                             )
                         ),
                 )
@@ -186,8 +228,14 @@ class UiNodeParserTest {
                         LuaValue.map(
                             "items" to
                                 LuaValue.array(
-                                    LuaValue.map("id" to LuaValue.of("crumb:0"), "label" to LuaValue.of("Internal")),
-                                    LuaValue.map("id" to LuaValue.of("crumb:1"), "label" to LuaValue.of("Download")),
+                                    LuaValue.map(
+                                        "id" to LuaValue.of("crumb:0"),
+                                        "label" to LuaValue.of("Internal"),
+                                    ),
+                                    LuaValue.map(
+                                        "id" to LuaValue.of("crumb:1"),
+                                        "label" to LuaValue.of("Download"),
+                                    ),
                                 )
                         ),
                     "fab_menu" to
@@ -197,8 +245,11 @@ class UiNodeParserTest {
                             "expanded" to LuaValue.Bool(true),
                             "items" to
                                 LuaValue.array(
-                                    LuaValue.map("id" to LuaValue.of("mkdir"), "label" to LuaValue.of("New folder")),
-                                )
+                                    LuaValue.map(
+                                        "id" to LuaValue.of("mkdir"),
+                                        "label" to LuaValue.of("New folder"),
+                                    )
+                                ),
                         ),
                     "drawer" to
                         LuaValue.map(
@@ -232,7 +283,10 @@ class UiNodeParserTest {
 
     @Test
     fun `a paged list keeps its window inside the list and bounds its rows`() {
-        val rows = List(ListWindow.ROWS_MAX + 20) { LuaValue.map("type" to LuaValue.of("list_item"), "headline" to LuaValue.of("r$it")) }
+        val rows =
+            List(ListWindow.ROWS_MAX + 20) {
+                LuaValue.map("type" to LuaValue.of("list_item"), "headline" to LuaValue.of("r$it"))
+            }
         val node =
             UiNodeParser.parseNode(
                 LuaValue.map(
@@ -243,7 +297,45 @@ class UiNodeParserTest {
                     "items" to LuaValue.Array(rows),
                 )
             )
-        assertEquals(ListWindow(total = 9_000, offset = 500, loaded = ListWindow.ROWS_MAX), (node as UiNode.PagedList).window)
+        assertEquals(
+            ListWindow(total = 9_000, offset = 500, loaded = ListWindow.ROWS_MAX),
+            (node as UiNode.PagedList).window,
+        )
         assertEquals(ListWindow.ROWS_MAX, node.items.size)
+    }
+
+    private fun navigationOf(vararg topBar: Pair<String, LuaValue>): UiNavigation? =
+        UiNodeParser.parseScreen(
+                LuaValue.map("top_bar" to LuaValue.map("title" to LuaValue.of("T"), *topBar))
+            )
+            .topBar
+            ?.navigation
+
+    @Test
+    fun `a top bar says what its first button does, in the words of either API`() {
+        assertEquals(UiNavigation.BACK, navigationOf())
+        assertEquals(UiNavigation.NONE, navigationOf("back" to LuaValue.Bool(false)))
+        assertEquals(UiNavigation.DRAWER, navigationOf("navigation" to LuaValue.of("drawer")))
+        assertEquals(UiNavigation.NONE, navigationOf("navigation" to LuaValue.of("none")))
+    }
+
+    @Test
+    fun `a drawer item can end in a button`() {
+        val button = LuaValue.map("id" to LuaValue.of("remove"), "label" to LuaValue.of("Remove"))
+        val item =
+            LuaValue.map(
+                "id" to LuaValue.of("go"),
+                "label" to LuaValue.of("Go"),
+                "action" to button,
+            )
+        val drawer =
+            LuaValue.map(
+                "id" to LuaValue.of("places"),
+                "sections" to LuaValue.array(LuaValue.map("items" to LuaValue.array(item))),
+            )
+
+        val screen = UiNodeParser.parseScreen(LuaValue.map("drawer" to drawer))
+
+        assertEquals("remove", screen.drawer?.sections?.single()?.items?.single()?.action?.id)
     }
 }

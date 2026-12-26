@@ -26,17 +26,26 @@ data class ExtensionManifest(
     val version: String,
     val description: String,
     val icon: String,
-    val api: Int,
     val minSdk: Int,
     val entry: String,
     val capabilities: Set<Capability>,
     val hooks: ExtensionHooks,
     val hasUi: Boolean = true,
     val defaultInstalled: Boolean = true,
+    /** Null for an extension that is only seen inside the app. */
+    val app: ExtensionApp? = null,
+    /** [name] and [description] in other languages, by language tag. */
+    val translations: Map<String, ManifestText> = emptyMap(),
 ) {
+    /** Named and described in the closest of [languages]. */
+    fun inFirstOf(languages: List<String>): ExtensionManifest =
+        ManifestText.choose(languages, ManifestText(name, description), translations).let {
+            copy(name = it.name, description = it.description)
+        }
+
     companion object {
-        /** 2 added `ui.paged_list`; a manifest asks for the lowest version that has what it uses. */
-        const val CURRENT_API_VERSION: Int = 2
+        /** The one extension API this app runs. */
+        const val CURRENT_API_VERSION: Int = 3
         const val DEFAULT_ENTRY: String = "init.lua"
         const val DEFAULT_ICON: String = "outlined.extension"
     }

@@ -17,12 +17,12 @@ sealed interface ManifestResult {
     data class Err(val reason: String) : ManifestResult
 }
 
-/** Loads and validates `manifest.lua` in an isolated 256 KB / 50k-instruction zero-capability VM. */
+/**
+ * Loads and validates `manifest.lua` in an isolated 256 KB / 50k-instruction zero-capability VM.
+ */
 object ManifestLoader {
 
-    private const val NAME_LEN_MAX = 64
     private const val VERSION_LEN_MAX = 32
-    private const val DESC_LEN_MAX = 256
     private const val CAPS_MAX = 32
     private const val DEFAULT_MIN_SDK = 24
 
@@ -36,7 +36,8 @@ object ManifestLoader {
               if type(m) == 'table' and type(m.manifest) == 'table' then return m.manifest end
               return m
             end
-            """.trimIndent()
+            """
+                .trimIndent()
         LuaVm(VmLimits.MANIFEST).use { vm ->
             when (val loaded = vm.loadChunk("manifest.lua", wrapped)) {
                 is LuaResult.Err -> return ManifestResult.Err(loaded.error.message)
@@ -55,12 +56,17 @@ object ManifestLoader {
         val map = value.asMapOrNull() ?: return ManifestResult.Err("manifest must return a table")
 
         val rawId = map["id"].asStrOrNull() ?: return ManifestResult.Err("manifest.id is required")
-        val id = ExtensionId.parse(rawId) ?: return ManifestResult.Err("invalid manifest.id: $rawId")
+        val id =
+            ExtensionId.parse(rawId) ?: return ManifestResult.Err("invalid manifest.id: $rawId")
 
-        val name = map["name"].asStrOrNull()?.trim().orEmpty()
-        if (name.isEmpty() || name.length > NAME_LEN_MAX) {
-            return ManifestResult.Err("manifest.name must be 1..$NAME_LEN_MAX characters")
-        }
+        val name =
+            ManifestText.nameOf(map["name"])
+                ?: return ManifestResult.Err(
+                    "manifest.name must be 1..${ManifestText.NAME_LEN_MAX} characters"
+                )
+
+        if (HostName.isTakenBy(name))
+            return ManifestResult.Err("manifest.name: '$name' is the name of the app itself")
 
         val version = map["version"].asStrOrNull()?.trim().orEmpty()
         if (version.isEmpty() || version.length > VERSION_LEN_MAX) {
@@ -68,16 +74,31 @@ object ManifestLoader {
         }
 
         val api = map["api"].asIntOrNull() ?: return ManifestResult.Err("manifest.api is required")
-        if (api !in 1..ExtensionManifest.CURRENT_API_VERSION) {
-            return ManifestResult.Err("unsupported manifest.api: $api (this app has 1..${ExtensionManifest.CURRENT_API_VERSION})")
+        if (api != ExtensionManifest.CURRENT_API_VERSION) {
+            return ManifestResult.Err(
+                "manifest.api is $api, and this app runs extensions of api ${ExtensionManifest.CURRENT_API_VERSION}"
+            )
         }
 
-        val description = map["description"].asStrOrNull()?.trim().orEmpty().take(DESC_LEN_MAX)
-        val icon = map["icon"].asStrOrNull()?.trim().takeUnless { it.isNullOrEmpty() } ?: ExtensionManifest.DEFAULT_ICON
+        val description =
+            map["description"].asStrOrNull()?.trim().orEmpty().take(ManifestText.DESC_LEN_MAX)
+        val translations =
+            when (
+                val parsed =
+                    ManifestText.parseAll(map["translations"], ManifestText(name, description))
+            ) {
+                is ManifestText.Parsed.Err -> return ManifestResult.Err(parsed.reason)
+                is ManifestText.Parsed.Ok -> parsed.translations
+            }
+        val icon =
+            map["icon"].asStrOrNull()?.trim().takeUnless { it.isNullOrEmpty() }
+                ?: ExtensionManifest.DEFAULT_ICON
         val minSdk = map["min_sdk"].asIntOrNull() ?: DEFAULT_MIN_SDK
         if (minSdk < 1) return ManifestResult.Err("invalid manifest.min_sdk: $minSdk")
 
-        val entry = map["entry"].asStrOrNull()?.trim().takeUnless { it.isNullOrEmpty() } ?: ExtensionManifest.DEFAULT_ENTRY
+        val entry =
+            map["entry"].asStrOrNull()?.trim().takeUnless { it.isNullOrEmpty() }
+                ?: ExtensionManifest.DEFAULT_ENTRY
         if (!isSafeRelativePath(entry)) {
             return ManifestResult.Err("unsafe manifest.entry: $entry")
         }
@@ -100,6 +121,19 @@ object ManifestLoader {
                 onServerStart = hooksMap["on_server_start"].asBoolOrNull() == true,
             )
 
+        val app =
+            when (
+                val parsed =
+                    map["app"]?.takeIf { it !is LuaValue.Nil }?.let { ExtensionApp.parse(it, icon) }
+            ) {
+                null -> null
+                is ExtensionApp.Companion.Parsed.Err -> return ManifestResult.Err(parsed.reason)
+                is ExtensionApp.Companion.Parsed.Ok -> parsed.app
+            }
+        if (app != null && Capability.APP !in parsedCaps) {
+            return ManifestResult.Err("manifest.app needs the capability '${Capability.APP.id}'")
+        }
+
         return ManifestResult.Ok(
             ExtensionManifest(
                 id = id,
@@ -107,13 +141,14 @@ object ManifestLoader {
                 version = version,
                 description = description,
                 icon = icon,
-                api = api,
                 minSdk = minSdk,
                 entry = entry,
                 capabilities = parsedCaps,
                 hooks = hooks,
                 hasUi = hasUi,
                 defaultInstalled = defaultInstalled,
+                app = app,
+                translations = translations,
             )
         )
     }
@@ -126,8 +161,10 @@ object ManifestLoader {
 
     private fun parseCapabilities(raw: LuaValue?): CapParse {
         if (raw == null || raw is LuaValue.Nil) return CapParse.Ok(emptySet())
-        val items = raw.asArrayOrNull() ?: return CapParse.Err("manifest.capabilities must be an array")
-        if (items.size > CAPS_MAX) return CapParse.Err("manifest.capabilities exceeds $CAPS_MAX entries")
+        val items =
+            raw.asArrayOrNull() ?: return CapParse.Err("manifest.capabilities must be an array")
+        if (items.size > CAPS_MAX)
+            return CapParse.Err("manifest.capabilities exceeds $CAPS_MAX entries")
         val out = LinkedHashSet<Capability>(items.size)
         for (item in items) {
             val id = item.asStrOrNull() ?: return CapParse.Err("capability id must be a string")

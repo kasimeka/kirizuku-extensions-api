@@ -10,11 +10,13 @@ import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipInputStream
 import moe.shizuku.manager.ext.cap.Capability
+import moe.shizuku.manager.ext.manifest.ExtensionApp
 import moe.shizuku.manager.ext.manifest.ExtensionHooks
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ExtensionManifest
 import moe.shizuku.manager.ext.manifest.ManifestLoader
 import moe.shizuku.manager.ext.manifest.ManifestResult
+import moe.shizuku.manager.ext.manifest.ManifestText
 import moe.shizuku.manager.ext.runtime.ExtensionLogEvent
 import moe.shizuku.manager.ext.runtime.ExtensionLogger
 import org.json.JSONArray
@@ -43,21 +45,28 @@ sealed interface InstallResult {
     data class Err(val reason: String) : InstallResult
 }
 
-/** Manages built-in (`assets/extensions/<id>/`) and user-installed (`<filesDir>/extensions/<id>/`) Lua extensions. */
+/**
+ * Manages built-in (`assets/extensions/<id>/`) and user-installed (`<filesDir>/extensions/<id>/`)
+ * Lua extensions.
+ */
 class ExtensionStore(
     filesDir: File,
     private val prefs: SharedPreferences,
     private val assets: AssetManager,
     private val logger: ExtensionLogger = ExtensionLogger.NOOP,
+    /** The user's language tags, the closest first. */
+    private val languages: () -> List<String> = { emptyList() },
 ) {
     constructor(
         context: Context,
         logger: ExtensionLogger = ExtensionLogger.NOOP,
+        languages: () -> List<String> = { emptyList() },
     ) : this(
         filesDir = context.applicationContext.filesDir,
         prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
         assets = context.applicationContext.assets,
         logger = logger,
+        languages = languages,
     )
 
     private val rootDir: File = File(filesDir, EXTENSIONS_DIR)
@@ -74,17 +83,21 @@ class ExtensionStore(
                 val hiddenPref = prefs.contains(hiddenKey(id))
                 val enabled = prefs.getBoolean(enabledKey(id), true)
                 val hidden = prefs.getBoolean(hiddenKey(id), false)
-                val repo = prefs.getString(repoKey(id), null) ?: OFFICIAL_REPO
+                val repo = currentRepo(id, prefs.getString(repoKey(id), null) ?: OFFICIAL_REPO)
                 val prefix = "extensions/$id"
                 val manifestSrc =
-                    runCatching { assets.open("$prefix/manifest.lua").bufferedReader().use { it.readText() } }
+                    runCatching {
+                            assets.open("$prefix/manifest.lua").bufferedReader().use {
+                                it.readText()
+                            }
+                        }
                         .getOrNull() ?: return@mapNotNull null
                 val cacheKey = builtInMetaKey(id)
                 // Disabled modules serve metadata from cache without touching Lua or creating a VM.
                 if (enabledPref && !enabled) {
                     cachedManifest(prefs.getString(cacheKey, null), manifestSrc)?.let { cached ->
                         return@mapNotNull InstalledExtension(
-                            manifest = cached,
+                            manifest = cached.inFirstOf(languages()),
                             source = ExtensionSource.BuiltIn(prefix),
                             enabled = false,
                             hidden = if (hiddenPref) hidden else !cached.defaultInstalled,
@@ -95,10 +108,12 @@ class ExtensionStore(
                 when (val parsed = ManifestLoader.load(manifestSrc)) {
                     is ManifestResult.Ok -> {
                         cacheManifest(cacheKey, parsed.manifest, manifestSrc)
-                        val resolvedHidden = if (hiddenPref) hidden else !parsed.manifest.defaultInstalled
-                        val resolvedEnabled = if (enabledPref) enabled else parsed.manifest.defaultInstalled
+                        val resolvedHidden =
+                            if (hiddenPref) hidden else !parsed.manifest.defaultInstalled
+                        val resolvedEnabled =
+                            if (enabledPref) enabled else parsed.manifest.defaultInstalled
                         InstalledExtension(
-                            manifest = parsed.manifest,
+                            manifest = parsed.manifest.inFirstOf(languages()),
                             source = ExtensionSource.BuiltIn(prefix),
                             enabled = resolvedEnabled,
                             hidden = resolvedHidden,
@@ -115,20 +130,23 @@ class ExtensionStore(
     }
 
     fun listUser(): List<InstalledExtension> {
-        val dirs = rootDir.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") } ?: return emptyList()
+        val dirs =
+            rootDir.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }
+                ?: return emptyList()
         return dirs
             .mapNotNull { dir ->
                 val dirId = dir.name
                 val enabled = prefs.getBoolean(enabledKey(dirId), true)
                 val hidden = prefs.getBoolean(hiddenKey(dirId), false)
-                val repo = prefs.getString(repoKey(dirId), null)
+                val repo = prefs.getString(repoKey(dirId), null)?.let { currentRepo(dirId, it) }
                 val manifestFile = File(dir, "manifest.lua")
                 if (!manifestFile.isFile) return@mapNotNull null
-                val src = runCatching { manifestFile.readText() }.getOrNull() ?: return@mapNotNull null
+                val src =
+                    runCatching { manifestFile.readText() }.getOrNull() ?: return@mapNotNull null
                 if (!enabled) {
                     cachedManifest(prefs.getString(userMetaKey(dirId), null), src)?.let { cached ->
                         return@mapNotNull InstalledExtension(
-                            manifest = cached,
+                            manifest = cached.inFirstOf(languages()),
                             source = ExtensionSource.User(dir),
                             enabled = false,
                             hidden = hidden,
@@ -141,11 +159,13 @@ class ExtensionStore(
                         val id = parsed.manifest.id.value
                         cacheManifest(userMetaKey(dirId), parsed.manifest, src)
                         InstalledExtension(
-                            manifest = parsed.manifest,
+                            manifest = parsed.manifest.inFirstOf(languages()),
                             source = ExtensionSource.User(dir),
                             enabled = prefs.getBoolean(enabledKey(id), true),
                             hidden = prefs.getBoolean(hiddenKey(id), false),
-                            sourceRepo = prefs.getString(repoKey(id), null) ?: repo,
+                            sourceRepo =
+                                prefs.getString(repoKey(id), null)?.let { currentRepo(id, it) }
+                                    ?: repo,
                         )
                     }
                     is ManifestResult.Err -> null
@@ -155,8 +175,8 @@ class ExtensionStore(
     }
 
     /**
-     * Merges built-in APK assets and user-installed extensions by [ExtensionId] so the newest version always wins
-     * (whether bundled in the APK or downloaded from GitHub).
+     * Merges built-in APK assets and user-installed extensions by [ExtensionId] so the newest
+     * version always wins (whether bundled in the APK or downloaded from GitHub).
      */
     fun listEffective(): List<InstalledExtension> = newestOf(listBuiltIn(), listUser())
 
@@ -177,43 +197,67 @@ class ExtensionStore(
         return when (val source = extension.source) {
             is ExtensionSource.BuiltIn ->
                 runCatching {
-                    assets.open("${source.assetPrefix}/$normalized").bufferedReader().use { it.readText() }
-                }.getOrNull()
+                        assets.open("${source.assetPrefix}/$normalized").bufferedReader().use {
+                            it.readText()
+                        }
+                    }
+                    .getOrNull()
             is ExtensionSource.User -> {
                 val dir = source.directory
                 val target = File(dir, normalized)
                 val canonicalRoot = dir.canonicalPath + File.separator
-                if (!target.canonicalPath.startsWith(canonicalRoot) || !target.isFile) null else target.readText()
+                if (!target.canonicalPath.startsWith(canonicalRoot) || !target.isFile) null
+                else target.readText()
             }
         }
     }
 
-    /** Parses and validates a package archive or single `.lua` file before asking the user for capability approval. */
-    fun inspectPackage(bytes: ByteArray, fileName: String): ManifestResult {
+    /**
+     * Parses and validates a package archive or single `.lua` file before asking the user for
+     * capability approval.
+     */
+    fun inspectPackage(bytes: ByteArray, fileName: String): ManifestResult =
+        when (val read = readManifest(bytes, fileName)) {
+            is ManifestResult.Ok -> ManifestResult.Ok(read.manifest.inFirstOf(languages()))
+            is ManifestResult.Err -> read
+        }
+
+    private fun readManifest(bytes: ByteArray, fileName: String): ManifestResult {
         if (bytes.size > ARCHIVE_BYTES_MAX) {
-            return ManifestResult.Err("package exceeds ${ARCHIVE_BYTES_MAX / (1024 * 1024)} MB limit")
+            return ManifestResult.Err(
+                "package exceeds ${ARCHIVE_BYTES_MAX / (1024 * 1024)} MB limit"
+            )
         }
         if (fileName.endsWith(".lua", ignoreCase = true)) {
             return ManifestLoader.load(bytes.toString(Charsets.UTF_8))
         }
         val files = extractToMemory(bytes) ?: return ManifestResult.Err("invalid extension archive")
-        val manifestSrc = files["manifest.lua"]?.toString(Charsets.UTF_8)
-            ?: return ManifestResult.Err("archive is missing manifest.lua")
+        val manifestSrc =
+            files["manifest.lua"]?.toString(Charsets.UTF_8)
+                ?: return ManifestResult.Err("archive is missing manifest.lua")
         return ManifestLoader.load(manifestSrc)
     }
 
-    fun installPackage(bytes: ByteArray, fileName: String, sourceRepo: String? = null): InstallResult {
+    fun installPackage(
+        bytes: ByteArray,
+        fileName: String,
+        sourceRepo: String? = null,
+    ): InstallResult {
         if (bytes.size > ARCHIVE_BYTES_MAX) {
-            return InstallResult.Err("package exceeds ${ARCHIVE_BYTES_MAX / (1024 * 1024)} MB limit")
+            return InstallResult.Err(
+                "package exceeds ${ARCHIVE_BYTES_MAX / (1024 * 1024)} MB limit"
+            )
         }
         val files =
             if (fileName.endsWith(".lua", ignoreCase = true)) {
                 mapOf("manifest.lua" to bytes, ExtensionManifest.DEFAULT_ENTRY to bytes)
             } else {
-                extractToMemory(bytes) ?: return InstallResult.Err("invalid or unsafe extension archive")
+                extractToMemory(bytes)
+                    ?: return InstallResult.Err("invalid or unsafe extension archive")
             }
-        val manifestSrc = files["manifest.lua"]?.toString(Charsets.UTF_8)
-            ?: return InstallResult.Err("missing manifest.lua")
+        val manifestSrc =
+            files["manifest.lua"]?.toString(Charsets.UTF_8)
+                ?: return InstallResult.Err("missing manifest.lua")
         val manifest =
             when (val parsed = ManifestLoader.load(manifestSrc)) {
                 is ManifestResult.Ok -> parsed.manifest
@@ -229,31 +273,32 @@ class ExtensionStore(
         staging.deleteRecursively()
         if (!staging.mkdirs()) return InstallResult.Err("cannot create staging directory")
         return runCatching {
-            files.forEach { (relPath, data) ->
-                val out = File(staging, relPath)
-                out.parentFile?.mkdirs()
-                out.writeBytes(data)
-            }
-            val dest = File(rootDir, manifest.id.value)
-            dest.deleteRecursively()
-            if (!staging.renameTo(dest)) {
-                staging.deleteRecursively()
-                return@runCatching InstallResult.Err("cannot finalize extension directory")
-            }
-            prefs.edit {
-                putBoolean(enabledKey(manifest.id.value), true)
-                putBoolean(hiddenKey(manifest.id.value), false)
-                if (!sourceRepo.isNullOrBlank()) {
-                    putString(repoKey(manifest.id.value), sourceRepo)
+                files.forEach { (relPath, data) ->
+                    val out = File(staging, relPath)
+                    out.parentFile?.mkdirs()
+                    out.writeBytes(data)
                 }
+                val dest = File(rootDir, manifest.id.value)
+                dest.deleteRecursively()
+                if (!staging.renameTo(dest)) {
+                    staging.deleteRecursively()
+                    return@runCatching InstallResult.Err("cannot finalize extension directory")
+                }
+                prefs.edit {
+                    putBoolean(enabledKey(manifest.id.value), true)
+                    putBoolean(hiddenKey(manifest.id.value), false)
+                    if (!sourceRepo.isNullOrBlank()) {
+                        putString(repoKey(manifest.id.value), sourceRepo)
+                    }
+                }
+                cacheManifest(userMetaKey(manifest.id.value), manifest, manifestSrc)
+                logger.log(ExtensionLogEvent.INSTALLED, manifest.id.value)
+                InstallResult.Ok(manifest.inFirstOf(languages()))
             }
-            cacheManifest(userMetaKey(manifest.id.value), manifest, manifestSrc)
-            logger.log(ExtensionLogEvent.INSTALLED, manifest.id.value)
-            InstallResult.Ok(manifest)
-        }.getOrElse { e ->
-            staging.deleteRecursively()
-            InstallResult.Err(e.message ?: "install failed")
-        }
+            .getOrElse { e ->
+                staging.deleteRecursively()
+                InstallResult.Err(e.message ?: "install failed")
+            }
     }
 
     fun setEnabled(id: ExtensionId, enabled: Boolean) {
@@ -298,7 +343,8 @@ class ExtensionStore(
                     if (entry.isDirectory) continue
                     val name = entry.name.removePrefix("./")
                     if (!ManifestLoader.isSafeRelativePath(name)) return null
-                    val remaining = minOf(FILE_BYTES_MAX.toLong(), UNPACKED_BYTES_MAX - total).toInt()
+                    val remaining =
+                        minOf(FILE_BYTES_MAX.toLong(), UNPACKED_BYTES_MAX - total).toInt()
                     val data = readBounded(zis, remaining) ?: return null
                     total += data.size
                     files[name] = data
@@ -320,6 +366,13 @@ class ExtensionStore(
 
     companion object {
         const val OFFICIAL_REPO = "kasimeka/kirizuku-extensions"
+
+        /**
+         * The official extensions with a repository of their own, by id; [OFFICIAL_REPO] had them
+         * before.
+         */
+        val OWN_REPOS: Map<String, String> = mapOf("files" to "kasimeka/kirizuku-files")
+
         private const val PREFS_NAME = "lua_extensions"
         private const val EXTENSIONS_DIR = "extensions"
         const val ARCHIVE_BYTES_MAX = 8 * 1024 * 1024
@@ -327,6 +380,11 @@ class ExtensionStore(
         private const val FILE_BYTES_MAX = 1024 * 1024
         private const val ENTRIES_MAX = 256
         private const val STREAM_BUFFER_BYTES = 8 * 1024
+
+        /** Where updates of extension [id] come from, when it was installed from [recorded]. */
+        fun currentRepo(id: String, recorded: String): String =
+            if (recorded.equals(OFFICIAL_REPO, ignoreCase = true)) OWN_REPOS[id] ?: recorded
+            else recorded
 
         /** One per extension: the newest version, and of two alike the built-in one. */
         internal fun newestOf(
@@ -336,7 +394,10 @@ class ExtensionStore(
             val merged = builtIn.associateByTo(LinkedHashMap()) { it.manifest.id.value }
             user.forEach { ext ->
                 val existing = merged[ext.manifest.id.value]
-                if (existing == null || isNewerVersion(ext.manifest.version, existing.manifest.version)) {
+                if (
+                    existing == null ||
+                        isNewerVersion(ext.manifest.version, existing.manifest.version)
+                ) {
                     merged[ext.manifest.id.value] = ext
                 }
             }
@@ -352,7 +413,7 @@ class ExtensionStore(
                     .put("version", manifest.version)
                     .put("description", manifest.description)
                     .put("icon", manifest.icon)
-                    .put("api", manifest.api)
+                    .put("api", ExtensionManifest.CURRENT_API_VERSION)
                     .put("minSdk", manifest.minSdk)
                     .put("entry", manifest.entry)
                     .put("hasUi", manifest.hasUi)
@@ -366,48 +427,68 @@ class ExtensionStore(
                             .put("switch", manifest.hooks.switch)
                             .put("onServerStart", manifest.hooks.onServerStart),
                     )
+                    .put("app", manifest.app?.toJson())
+                    .put(
+                        "translations",
+                        JSONObject().also { all ->
+                            manifest.translations.forEach { (tag, text) ->
+                                all.put(tag, text.toJson())
+                            }
+                        },
+                    )
             return obj.toString()
         }
 
-        /** Null once the manifest is no longer [src], as after an update of the app that brings another version. */
+        /**
+         * Null once the manifest is no longer [src], as after an update of the app that brings
+         * another version.
+         */
         internal fun cachedManifest(raw: String?, src: String): ExtensionManifest? {
             if (raw == null) return null
             return runCatching {
-                val obj = JSONObject(raw)
-                if (obj.optString("src") != src) return null
-                val extId = ExtensionId.parse(obj.getString("id")) ?: return null
-                val capsArr = obj.optJSONArray("capabilities") ?: JSONArray()
-                val caps =
-                    buildSet {
+                    val obj = JSONObject(raw)
+                    if (obj.optString("src") != src) return null
+                    if (obj.getInt("api") != ExtensionManifest.CURRENT_API_VERSION) return null
+                    val extId = ExtensionId.parse(obj.getString("id")) ?: return null
+                    val capsArr = obj.optJSONArray("capabilities") ?: JSONArray()
+                    val caps = buildSet {
                         for (i in 0 until capsArr.length()) {
                             Capability.fromId(capsArr.getString(i))?.let(::add)
                         }
                     }
-                val hooksObj = obj.optJSONObject("hooks") ?: JSONObject()
-                ExtensionManifest(
-                    id = extId,
-                    name = obj.getString("name"),
-                    version = obj.getString("version"),
-                    description = obj.optString("description", ""),
-                    icon = obj.optString("icon", ExtensionManifest.DEFAULT_ICON).ifBlank { ExtensionManifest.DEFAULT_ICON },
-                    api = obj.getInt("api"),
-                    minSdk = obj.optInt("minSdk", 1),
-                    entry = obj.optString("entry", ExtensionManifest.DEFAULT_ENTRY),
-                    capabilities = caps,
-                    hooks =
-                        ExtensionHooks(
-                            isSupported = hooksObj.optBoolean("isSupported", false),
-                            isActive = hooksObj.optBoolean("isActive", false),
-                            switch = hooksObj.optBoolean("switch", false),
-                            onServerStart = hooksObj.optBoolean("onServerStart", false),
-                        ),
-                    hasUi = obj.optBoolean("hasUi", true),
-                    defaultInstalled = obj.optBoolean("defaultInstalled", true),
-                )
-            }.getOrNull()
+                    val hooksObj = obj.optJSONObject("hooks") ?: JSONObject()
+                    ExtensionManifest(
+                        id = extId,
+                        name = obj.getString("name"),
+                        version = obj.getString("version"),
+                        description = obj.optString("description", ""),
+                        icon =
+                            obj.optString("icon", ExtensionManifest.DEFAULT_ICON).ifBlank {
+                                ExtensionManifest.DEFAULT_ICON
+                            },
+                        minSdk = obj.optInt("minSdk", 1),
+                        entry = obj.optString("entry", ExtensionManifest.DEFAULT_ENTRY),
+                        capabilities = caps,
+                        hooks =
+                            ExtensionHooks(
+                                isSupported = hooksObj.optBoolean("isSupported", false),
+                                isActive = hooksObj.optBoolean("isActive", false),
+                                switch = hooksObj.optBoolean("switch", false),
+                                onServerStart = hooksObj.optBoolean("onServerStart", false),
+                            ),
+                        hasUi = obj.optBoolean("hasUi", true),
+                        defaultInstalled = obj.optBoolean("defaultInstalled", true),
+                        app = obj.optJSONObject("app")?.let(ExtensionApp::fromJson),
+                        translations = ManifestText.allFromJson(obj.optJSONObject("translations")),
+                    )
+                }
+                .getOrNull()
         }
 
-        /** Returns `true` when [candidate] is strictly newer than [current] by numeric dot-separated components. */
+        /**
+         * Returns `true` when [candidate] is strictly newer than [current] by numeric dot-separated
+         * components.
+         */
         fun isNewerVersion(candidate: String, current: String): Boolean {
             val candParts = parseVersionParts(candidate)
             val currParts = parseVersionParts(current)
@@ -422,12 +503,20 @@ class ExtensionStore(
         }
 
         private fun parseVersionParts(raw: String): List<Int> {
-            val cleaned = raw.trim().removePrefix("v").removePrefix("V").substringBefore('-').substringBefore('+')
+            val cleaned =
+                raw.trim()
+                    .removePrefix("v")
+                    .removePrefix("V")
+                    .substringBefore('-')
+                    .substringBefore('+')
             if (cleaned.isEmpty()) return emptyList()
             return cleaned.split('.').mapNotNull { it.toIntOrNull() }
         }
 
-        /** Reads up to [maxBytes] from [input], returning `null` immediately if the stream exceeds the cap. */
+        /**
+         * Reads up to [maxBytes] from [input], returning `null` immediately if the stream exceeds
+         * the cap.
+         */
         fun readBounded(input: InputStream, maxBytes: Int): ByteArray? {
             if (maxBytes < 0) return null
             val out = ByteArrayOutputStream(minOf(maxBytes, STREAM_BUFFER_BYTES))

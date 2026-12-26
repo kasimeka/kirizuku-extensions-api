@@ -1,0 +1,21 @@
+package moe.shizuku.manager.ext.cap
+
+import moe.shizuku.manager.ext.api.PickedUris
+import moe.shizuku.manager.ext.manifest.ExtensionId
+import moe.shizuku.manager.ext.vm.LuaValue
+
+data class CallContext(
+    val extensionId: ExtensionId,
+    val granted: Set<Capability>,
+    val pickedUris: PickedUris = PickedUris(),
+)
+
+/** What stands behind the functions directly on `kiri`, which need no capability. */
+fun interface CoreFunctions {
+    fun invoke(ctx: CallContext, method: String, args: LuaValue): LuaValue
+
+    companion object {
+        /** The slice under which these cross the Lua boundary. */
+        const val SLICE = "core"
+    }
+}

@@ -99,7 +99,10 @@ local function make_union(name, variants)
     local required = specs[vname]
     constructors[vname] = function(fields)
       if #required > 0 and type(fields) ~= "table" then
-        error("union '" .. name .. "." .. vname .. "' requires a table with fields: " .. table.concat(required, ", "), 2)
+        error(
+          "union '" .. name .. "." .. vname .. "' requires a table with fields: " .. table.concat(required, ", "),
+          2
+        )
       end
       local inst = { tag = vname }
       if type(fields) == "table" then
@@ -521,24 +524,156 @@ function kiri.spawn(fn)
   enqueue_job(pump(co))
 end
 
-function kiri.await(slice, method, args)
+-- `kiri._core` and `kiri._core_await` carry the functions directly on `kiri`; the test library puts its own in their place.
+function kiri._core(method, args)
+  return host_call("core", method, args)
+end
+
+function kiri._core_await(method, args)
   if not in_spawned() then
-    return host_call(slice, method, args)
+    return host_call("core", method, args)
   end
-  local ok, value = coroutine.yield({
-    __kiri_await = true,
-    slice = slice,
-    method = method,
-    args = args,
-  })
+  local ok, value = coroutine.yield({ __kiri_await = true, slice = "core", method = method, args = args })
   if not ok then
     error(value, 2)
   end
   return value
 end
 
-function kiri.call(slice, method, args)
-  return host_call(slice, method, args)
+-- `kiri._ask` carries every call of the public API; the test library puts its own in its place.
+function kiri._ask(path, args)
+  if not in_spawned() then
+    return host_call("api", path, args)
+  end
+  local ok, value = coroutine.yield({ __kiri_await = true, slice = "api", method = path, args = args })
+  if not ok then
+    error(value, 0)
+  end
+  return value
+end
+
+local API_ENUMS = {
+  activities = {
+    extra_type = { "string", "int", "long", "float", "double", "boolean" },
+    target_kind = { "activity", "broadcast" },
+  },
+  appops = { mode = { "default", "allow", "ignore", "deny" } },
+  display = { override = { "size", "density", "min_refresh", "max_refresh" } },
+  files = {
+    archive_format = { "zip", "tar", "tar_gz" },
+    conflict_action = { "skip", "replace", "keep_both", "merge" },
+    conflict_scope = { "this_item", "apply_all" },
+    operation = { "copy", "move", "delete", "archive", "extract" },
+    order = { "ascending", "descending" },
+    sort = { "name", "modified", "size", "extension" },
+  },
+  installer = { location = { "auto", "internal", "shared" } },
+  monet = {
+    style = {
+      "TONAL_SPOT",
+      "VIBRANT",
+      "EXPRESSIVE",
+      "SPRITZ",
+      "RAINBOW",
+      "FRUIT_SALAD",
+      "CONTENT",
+      "MONOCHROMATIC",
+      "FIDELITY",
+    },
+  },
+  power = { reboot_mode = { "normal", "recovery", "bootloader" } },
+  rotation = { mode = { "off", "auto", "portrait", "landscape" } },
+  thermal = { mode = { "saver", "balanced", "performance", "fixed" } },
+  wifi = { security = { "open", "owe", "wep", "wpa2", "wpa3" } },
+}
+
+-- Which arguments of a function are members of an enum of its namespace.
+local API_ENUM_ARGS = {
+  ["activities.targets"] = { kind = "target_kind" },
+  ["appops.set_mode"] = { mode = "mode" },
+  ["display.reset"] = { override = "override" },
+  ["files.list"] = { sort = "sort", order = "order" },
+  ["files.names"] = { sort = "sort", order = "order" },
+  ["files.resolve"] = { action = "conflict_action", scope = "conflict_scope" },
+  ["files.start"] = { op = "operation", format = "archive_format" },
+  ["monet.apply_preset"] = { style = "style" },
+  ["power.reboot"] = { mode = "reboot_mode" },
+  ["rotation.set_mode"] = { mode = "mode" },
+  ["thermal.set_mode"] = { mode = "mode" },
+  ["wifi.connect"] = { security = "security" },
+}
+
+local function api_function(path, enums, enum_args)
+  return function(args)
+    if args ~= nil and type(args) ~= "table" then
+      error("kiri." .. path .. " takes one table of arguments", 2)
+    end
+    for field, enum_name in pairs(enum_args) do
+      local value = args and args[field]
+      if value ~= nil and not enums[enum_name].is(value) then
+        local allowed = table.concat(enums[enum_name].values(), ", ")
+        error(
+          "kiri." .. path .. ": '" .. field .. "' must be one of " .. allowed .. ", got '" .. tostring(value) .. "'",
+          2
+        )
+      end
+    end
+    return kiri._ask(path, args or {})
+  end
+end
+
+local PAGES_MAX = 256
+
+local function check_result(where, result)
+  if type(result) ~= "table" or type(result.ok) ~= "boolean" then
+    error(where .. " expects the result of a kiri.<namespace> function", 3)
+  end
+end
+
+-- Called by the host for a manifest whose `api` has the public functions named in `paths`.
+function kiri._install_api(paths)
+  for _, path in ipairs(paths) do
+    local namespace, name = string.match(path, "^([%w_]+)%.([%w_]+)$")
+    if kiri[namespace] == nil then
+      kiri[namespace] = {}
+      for enum_name, values in pairs(API_ENUMS[namespace] or {}) do
+        kiri[namespace][enum_name] = make_enum(namespace .. "." .. enum_name, values)
+      end
+    end
+    kiri[namespace][name] = api_function(path, kiri[namespace], API_ENUM_ARGS[path] or {})
+  end
+
+  function kiri.value(result, fallback)
+    check_result("kiri.value", result)
+    if result.ok then
+      return result.value
+    end
+    return fallback
+  end
+
+  function kiri.collect(list, args)
+    local wanted = {}
+    for key, value in pairs(args or {}) do
+      wanted[key] = value
+    end
+    local items = {}
+    for _ = 1, PAGES_MAX do
+      wanted.offset = #items
+      local result = list(wanted)
+      check_result("kiri.collect", result)
+      if not result.ok then
+        return result
+      end
+      local page = result.value
+      for _, item in ipairs(page.items) do
+        items[#items + 1] = item
+      end
+      if #page.items == 0 or #items >= page.total then
+        break
+      end
+    end
+    return { ok = true, value = items }
+  end
 end
 
 function kiri.commit(next_state)
@@ -551,24 +686,49 @@ function kiri.state()
 end
 
 function kiri.toast(message)
-  kiri.call("core", "toast", { message = message })
+  kiri._core("toast", { message = message })
 end
 
-function kiri.i18n(key, ...)
-  return kiri.call("core", "i18n", { key = key, args = { ... } })
-end
-
-function kiri.i18n_plural(key, count, ...)
-  return kiri.call("core", "i18n_plural", { key = key, count = count, args = { ... } })
+-- The first of the user's languages that has the text wins, and `fallback` when none does.
+function kiri.strings(fallback, languages)
+  if type(languages) ~= "table" or type(languages[fallback]) ~= "table" then
+    error("kiri.strings needs a table for its fallback language, '" .. tostring(fallback) .. "'", 2)
+  end
+  local function find(key)
+    for _, language in ipairs(kiri._core("languages")) do
+      local text = languages[language] and languages[language][key]
+      if text ~= nil then
+        return text, language
+      end
+    end
+    return languages[fallback][key], fallback
+  end
+  return function(key, ...)
+    local args = { ... }
+    local text, language = find(key)
+    if type(text) == "table" then
+      if math.type(args[1]) ~= "integer" then
+        error("the text '" .. key .. "' has plural forms, so it takes a count first", 2)
+      end
+      text = text[kiri._core("plural_form", { language = language, count = args[1] })] or text.other
+    end
+    if type(text) ~= "string" then
+      error("there is no text '" .. tostring(key) .. "'", 2)
+    end
+    return (string.gsub(text, "{(%d+)}", function(index)
+      local arg = args[tonumber(index)]
+      return arg ~= nil and tostring(arg) or nil
+    end))
+  end
 end
 
 -- Only the session can navigate, so a call from `update` gets a coroutine of its own.
 local function navigate(method, args)
   if in_spawned() then
-    return kiri.await("core", method, args)
+    return kiri._core_await(method, args)
   end
   kiri.spawn(function()
-    kiri.await("core", method, args)
+    kiri._core_await(method, args)
   end)
   return true
 end
@@ -582,47 +742,47 @@ function kiri.open_extension(id)
 end
 
 function kiri.shizuku_status()
-  return kiri.call("core", "shizuku_status", nil)
+  return kiri._core("shizuku_status", nil)
 end
 
 function kiri.clipboard_copy(text, sensitive)
-  return kiri.call("core", "clipboard_copy", { text = text, sensitive = sensitive == true })
+  return kiri._core("clipboard_copy", { text = text, sensitive = sensitive == true })
 end
 
 function kiri.clipboard_read()
-  return kiri.call("core", "clipboard_read", nil)
+  return kiri._core("clipboard_read", nil)
 end
 
 function kiri.read_uri(uri)
-  return kiri.await("core", "read_uri", { uri = uri })
+  return kiri._core_await("read_uri", { uri = uri })
 end
 
 function kiri.write_uri(uri, text)
-  return kiri.await("core", "write_uri", { uri = uri, text = text })
+  return kiri._core_await("write_uri", { uri = uri, text = text })
 end
 
 function kiri.json_encode(value)
-  return kiri.call("core", "json_encode", { value = value })
+  return kiri._core("json_encode", { value = value })
 end
 
 function kiri.json_decode(text)
-  return kiri.call("core", "json_decode", { text = text })
+  return kiri._core("json_decode", { text = text })
 end
 
 function kiri.sleep_ms(ms)
-  return kiri.await("core", "sleep", { ms = ms })
+  return kiri._core_await("sleep", { ms = ms })
 end
 
 function kiri.pick_open_document(mime_types)
-  return kiri.await("core", "pick_open_document", { mime_types = mime_types or { "*/*" } })
+  return kiri._core_await("pick_open_document", { mime_types = mime_types or { "*/*" } })
 end
 
 function kiri.pick_open_multiple(mime_types)
-  return kiri.await("core", "pick_open_multiple", { mime_types = mime_types or { "*/*" } })
+  return kiri._core_await("pick_open_multiple", { mime_types = mime_types or { "*/*" } })
 end
 
 function kiri.pick_create_document(mime_type, suggested_name)
-  return kiri.await("core", "pick_create_document", {
+  return kiri._core_await("pick_create_document", {
     mime_type = mime_type or "application/octet-stream",
     suggested_name = suggested_name or "",
   })

@@ -11,10 +11,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import moe.shizuku.manager.ext.api.ApiContract
+import moe.shizuku.manager.ext.api.ApiErrorCode
+import moe.shizuku.manager.ext.api.ApiMethod
+import moe.shizuku.manager.ext.api.ApiResult
 import moe.shizuku.manager.ext.cap.CallContext
 import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.cap.CapabilityRegistry
+import moe.shizuku.manager.ext.cap.CoreFunctions
 import moe.shizuku.manager.ext.cap.ExtensionGrant
 import moe.shizuku.manager.ext.cap.ExtensionPermissions
 import moe.shizuku.manager.ext.manifest.ExtensionId
@@ -67,8 +74,8 @@ sealed interface UiNavRequest {
 }
 
 /**
- * Owns one open extension screen's Lua VM on a dedicated single-thread dispatcher.
- * Coroutine jobs yielded by `kiri.await` execute on `Dispatchers.IO` and resume cleanly on the VM thread.
+ * Owns one open extension screen's Lua VM on a dedicated single-thread dispatcher. Host calls
+ * yielded by a spawned coroutine execute on `Dispatchers.IO` and resume cleanly on the VM thread.
  */
 class ExtensionSession(
     private val manifest: ExtensionManifest,
@@ -87,7 +94,8 @@ class ExtensionSession(
     }
     private val vmDispatcher = vmExecutor.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + vmDispatcher)
-    private val callContext = CallContext(extensionId = manifest.id, granted = manifest.capabilities)
+    private val callContext =
+        CallContext(extensionId = manifest.id, granted = manifest.capabilities)
 
     private var vm: LuaVm? = null
     @Volatile private var closed = false
@@ -105,6 +113,8 @@ class ExtensionSession(
     private val _permissionRequest = MutableStateFlow<UiPermissionRequest?>(null)
     val permissionRequest: StateFlow<UiPermissionRequest?> = _permissionRequest.asStateFlow()
     private var pendingPermission: CompletableDeferred<ExtensionGrant>? = null
+    /** The screen shows one prompt; calls made at once wait for their turn. */
+    private val promptTurn = Mutex()
 
     private val _navRequest = MutableStateFlow<UiNavRequest?>(null)
     val navRequest: StateFlow<UiNavRequest?> = _navRequest.asStateFlow()
@@ -128,25 +138,27 @@ class ExtensionSession(
     fun start() {
         scope.launch {
             runCatching {
-                val instance = LuaVm(limits)
-                vm = instance
-                LuaVmBoot.boot(instance, manifest, preludeSource, entrySource, handleHostCall)?.let { error ->
-                    fail(error)
-                    return@launch
+                    val instance = LuaVm(limits)
+                    vm = instance
+                    LuaVmBoot.boot(instance, manifest, preludeSource, entrySource, handleHostCall)
+                        ?.let { error ->
+                            fail(error)
+                            return@launch
+                        }
+                    val mounted = instance.call("kiri._mount", hostCall = handleHostCall)
+                    if (mounted is LuaResult.Ok) {
+                        logger.log(ExtensionLogEvent.LOADED, manifest.id.value)
+                    }
+                    handleStepResult(mounted)
                 }
-                val mounted = instance.call("kiri._mount", hostCall = handleHostCall)
-                if (mounted is LuaResult.Ok) {
-                    logger.log(ExtensionLogEvent.LOADED, manifest.id.value)
+                .onFailure { err ->
+                    logger.log(
+                        ExtensionLogEvent.LOAD_FAILED,
+                        manifest.id.value,
+                        ExtensionLogContext(detail = err.message ?: err.javaClass.simpleName),
+                    )
+                    _state.value = UiScreenState.Failed(err.message ?: "failed to start extension")
                 }
-                handleStepResult(mounted)
-            }.onFailure { err ->
-                logger.log(
-                    ExtensionLogEvent.LOAD_FAILED,
-                    manifest.id.value,
-                    ExtensionLogContext(detail = err.message ?: err.javaClass.simpleName),
-                )
-                _state.value = UiScreenState.Failed(err.message ?: "failed to start extension")
-            }
         }
     }
 
@@ -181,7 +193,9 @@ class ExtensionSession(
     }
 
     fun dispatchChange(id: String, value: LuaValue) {
-        dispatch(LuaValue.map("type" to LuaValue.of("change"), "id" to LuaValue.of(id), "value" to value))
+        dispatch(
+            LuaValue.map("type" to LuaValue.of("change"), "id" to LuaValue.of(id), "value" to value)
+        )
     }
 
     fun dispatchWindow(id: String, request: WindowRequest) {
@@ -200,7 +214,13 @@ class ExtensionSession(
     }
 
     private val handleHostCall =
-        LuaVmBoot.hostCall(callContext, capabilities, permissions, moduleLoader, permissionHint = " — use kiri.await")
+        LuaVmBoot.hostCall(
+            callContext,
+            capabilities,
+            permissions,
+            moduleLoader,
+            permissionHint = " — call it inside kiri.spawn",
+        )
 
     private fun handleStepResult(result: LuaResult<LuaValue>) {
         when (result) {
@@ -225,15 +245,16 @@ class ExtensionSession(
         val args = jobMap["args"] ?: LuaValue.Nil
         scope.launch {
             val outcome =
-                if (slice == "core" && isPickerMethod(method)) {
+                if (slice == CoreFunctions.SLICE && isPickerMethod(method)) {
                     runCatching { awaitPicker(method, args) }
-                } else if (slice == "core" && isNavMethod(method)) {
+                } else if (slice == CoreFunctions.SLICE && isNavMethod(method)) {
                     runCatching { dispatchNav(method, args) }
+                } else if (slice == ApiContract.SLICE) {
+                    runCatching { callApi(method, args) }
                 } else {
                     runCatching {
-                        ensureRuntimePermission(slice, method)
                         withContext(Dispatchers.IO) {
-                            capabilities.invoke(callContext, slice, method, args)
+                            capabilities.invokeCore(callContext, method, args)
                         }
                     }
                 }
@@ -269,6 +290,21 @@ class ExtensionSession(
         }
     }
 
+    private suspend fun callApi(path: String, args: LuaValue): LuaValue {
+        val method = capabilities.apiMethod(callContext, path)
+        val canAsk = permissions != null || permissionHandler != null
+        val settled =
+            method.gate == ApiMethod.Gate.DECLARED ||
+                !canAsk ||
+                permissions?.check(manifest.id, method.capability) == true
+        val granted = settled || requestGrant(method.capability, path)
+        return if (granted) {
+            withContext(Dispatchers.IO) { capabilities.invokeApi(callContext, path, args) }
+        } else {
+            ApiResult.error(ApiErrorCode.DENIED, "permission denied: ${method.capability.label}")
+        }
+    }
+
     private fun fail(error: LuaError) {
         val event =
             if (error is LuaError.BudgetExceeded) {
@@ -281,7 +317,9 @@ class ExtensionSession(
     }
 
     private fun isPickerMethod(method: String): Boolean =
-        method == "pick_open_document" || method == "pick_open_multiple" || method == "pick_create_document"
+        method == "pick_open_document" ||
+            method == "pick_open_multiple" ||
+            method == "pick_create_document"
 
     private fun isNavMethod(method: String): Boolean =
         method == "open_app_detail" || method == "open_extension"
@@ -308,15 +346,21 @@ class ExtensionSession(
         val req =
             when (method) {
                 "pick_open_document" -> {
-                    val mimes = m["mime_types"].asArrayOrNull()?.mapNotNull { it.asStrOrNull() }.orEmpty()
+                    val mimes =
+                        m["mime_types"].asArrayOrNull()?.mapNotNull { it.asStrOrNull() }.orEmpty()
                     UiPickerRequest.OpenDocument(if (mimes.isEmpty()) listOf("*/*") else mimes)
                 }
                 "pick_open_multiple" -> {
-                    val mimes = m["mime_types"].asArrayOrNull()?.mapNotNull { it.asStrOrNull() }.orEmpty()
-                    UiPickerRequest.OpenMultipleDocuments(if (mimes.isEmpty()) listOf("*/*") else mimes)
+                    val mimes =
+                        m["mime_types"].asArrayOrNull()?.mapNotNull { it.asStrOrNull() }.orEmpty()
+                    UiPickerRequest.OpenMultipleDocuments(
+                        if (mimes.isEmpty()) listOf("*/*") else mimes
+                    )
                 }
                 else -> {
-                    val mime = m["mime_type"].asStrOrNull()?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+                    val mime =
+                        m["mime_type"].asStrOrNull()?.takeIf { it.isNotBlank() }
+                            ?: "application/octet-stream"
                     val name = m["suggested_name"].asStrOrNull().orEmpty()
                     UiPickerRequest.CreateDocument(mime, name)
                 }
@@ -336,22 +380,22 @@ class ExtensionSession(
                 _pickerRequest.value = req
                 deferred.await()
             }
+        callContext.pickedUris.add(uris)
         return when (req) {
             is UiPickerRequest.OpenMultipleDocuments -> LuaValue.Array(uris.map(LuaValue::Str))
             is UiPickerRequest.OpenDocument,
-            is UiPickerRequest.CreateDocument -> uris.firstOrNull()?.let(LuaValue::Str) ?: LuaValue.Nil
+            is UiPickerRequest.CreateDocument ->
+                uris.firstOrNull()?.let(LuaValue::Str) ?: LuaValue.Nil
         }
     }
 
-    private suspend fun ensureRuntimePermission(slice: String, method: String) {
-        if (permissions == null && permissionHandler == null) return
-        val provider = capabilities.providerFor(slice) ?: return
-        val required = provider.capability ?: return
-        if (required !in manifest.capabilities) {
-            throw SecurityException("extension '${manifest.id}' lacks capability '${required.id}'")
+    /** Asks the user, unless a call before this one got a lasting grant; false when they refuse. */
+    private suspend fun requestGrant(required: Capability, method: String): Boolean =
+        promptTurn.withLock {
+            permissions?.check(manifest.id, required) == true || prompt(required, method)
         }
-        if (!provider.requiresRuntimeGrant(method)) return
-        if (permissions?.check(manifest.id, required) == true) return
+
+    private suspend fun prompt(required: Capability, method: String): Boolean {
         val req = UiPermissionRequest(manifest.id, manifest.name, required, method)
         logger.log(
             ExtensionLogEvent.PERMISSION_PROMPTED,
@@ -363,13 +407,7 @@ class ExtensionSession(
                 permissionHandler.invoke(req)
             } else {
                 val deferred = CompletableDeferred<ExtensionGrant>()
-                val previous =
-                    synchronized(this) {
-                        val old = pendingPermission
-                        pendingPermission = deferred
-                        old
-                    }
-                previous?.cancel()
+                synchronized(this) { pendingPermission = deferred }
                 _permissionRequest.value = req
                 deferred.await()
             }
@@ -380,13 +418,18 @@ class ExtensionSession(
                 manifest.id.value,
                 ExtensionLogContext(slice = required.id, method = method),
             )
-            throw SecurityException("permission denied: ${required.label}")
+            return false
         }
         logger.log(
             ExtensionLogEvent.PERMISSION_GRANTED,
             manifest.id.value,
-            ExtensionLogContext(slice = required.id, method = method, detail = grant.javaClass.simpleName),
+            ExtensionLogContext(
+                slice = required.id,
+                method = method,
+                detail = grant.javaClass.simpleName,
+            ),
         )
+        return true
     }
 
     override fun close() {

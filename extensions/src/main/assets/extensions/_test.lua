@@ -95,9 +95,38 @@ function M.spy(fn)
   return wrapped, calls
 end
 
+local Failure = {}
+
+-- What a host handler answers for a public function that does not work.
+function M.fail(code, message)
+  return setmetatable({ code = code, message = message or code }, Failure)
+end
+
+-- What a host handler answers for a public function that answers in pages, when all of it fits in one.
+function M.page(items)
+  return { items = items, offset = 0, total = #items }
+end
+
+-- `handler(namespace, name, args)` answers a public function with its value or with `t.fail(code, message)`.
+local function answer_api(handler, path, args)
+  if __kiri_undeclared[path] then
+    error("kiri." .. path .. " needs '" .. __kiri_undeclared[path] .. "' in the manifest's capabilities", 3)
+  end
+  local namespace, name = string.match(path, "^([%w_]+)%.([%w_]+)$")
+  local value = nil
+  if handler then
+    value = handler(namespace, name, args)
+  end
+  if getmetatable(value) == Failure then
+    return { ok = false, error = { code = value.code, message = value.message } }
+  end
+  return { ok = true, value = value }
+end
+
 function M.with_host(handler, fn)
-  local prev_await = kiri.await
-  local prev_call = kiri.call
+  local prev_core_await = kiri._core_await
+  local prev_core = kiri._core
+  local prev_ask = kiri._ask
   local prev_spawn = kiri.spawn
   local prev_commit = kiri.commit
   local prev_state = kiri.state
@@ -112,19 +141,6 @@ function M.with_host(handler, fn)
   local opened = {}
   local queue = {}
   local flushing = false
-
-  local function check_contract(slice, method)
-    local contracts = __kiri_contracts
-    if contracts and slice ~= nil then
-      local methods = contracts[slice]
-      if not methods then
-        error("unknown capability slice: " .. tostring(slice), 3)
-      end
-      if not methods[method] then
-        error("unknown " .. tostring(slice) .. " method: " .. tostring(method), 3)
-      end
-    end
-  end
 
   local function flush()
     if flushing then
@@ -169,16 +185,26 @@ function M.with_host(handler, fn)
     end,
   }
 
-  local function dispatch(slice, method, args)
-    check_contract(slice, method)
+  -- Texts come out in English unless the handler answers `languages` itself.
+  local function core(method, args)
+    local value = nil
     if handler then
-      return handler(slice, method, args)
+      value = handler("core", method, args)
     end
-    return nil
+    if value == nil and method == "languages" then
+      return { "en" }
+    end
+    if value == nil and method == "plural_form" then
+      return args.count == 1 and "one" or "other"
+    end
+    return value
   end
 
-  kiri.await = dispatch
-  kiri.call = dispatch
+  kiri._core = core
+  kiri._core_await = core
+  kiri._ask = function(path, args)
+    return answer_api(handler, path, args)
+  end
   kiri.spawn = function(work)
     queue[#queue + 1] = work
   end
@@ -208,8 +234,9 @@ function M.with_host(handler, fn)
     fn(host)
   end)
 
-  kiri.await = prev_await
-  kiri.call = prev_call
+  kiri._core_await = prev_core_await
+  kiri._core = prev_core
+  kiri._ask = prev_ask
   kiri.spawn = prev_spawn
   kiri.commit = prev_commit
   kiri.state = prev_state

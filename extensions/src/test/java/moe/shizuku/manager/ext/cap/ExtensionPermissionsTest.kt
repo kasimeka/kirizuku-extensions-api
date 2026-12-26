@@ -2,13 +2,19 @@ package moe.shizuku.manager.ext.cap
 
 import android.content.SharedPreferences
 import java.io.File
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
+import moe.shizuku.manager.ext.api.apiNamespace
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ManifestLoader
 import moe.shizuku.manager.ext.manifest.ManifestResult
@@ -31,17 +37,23 @@ class ExtensionPermissionsTest {
 
         override fun getAll(): MutableMap<String, *> = data.toMutableMap()
 
-        override fun getString(key: String?, defValue: String?): String? = data[key] as? String ?: defValue
+        override fun getString(key: String?, defValue: String?): String? =
+            data[key] as? String ?: defValue
 
-        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+        override fun getStringSet(
+            key: String?,
+            defValues: MutableSet<String>?,
+        ): MutableSet<String>? = defValues
 
         override fun getInt(key: String?, defValue: Int): Int = data[key] as? Int ?: defValue
 
         override fun getLong(key: String?, defValue: Long): Long = data[key] as? Long ?: defValue
 
-        override fun getFloat(key: String?, defValue: Float): Float = data[key] as? Float ?: defValue
+        override fun getFloat(key: String?, defValue: Float): Float =
+            data[key] as? Float ?: defValue
 
-        override fun getBoolean(key: String?, defValue: Boolean): Boolean = data[key] as? Boolean ?: defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean =
+            data[key] as? Boolean ?: defValue
 
         override fun contains(key: String?): Boolean = data.containsKey(key)
 
@@ -51,17 +63,27 @@ class ExtensionPermissionsTest {
                 private val removed = mutableSetOf<String>()
                 private var cleared = false
 
-                override fun putString(key: String?, value: String?) = apply { if (key != null) pending[key] = value }
+                override fun putString(key: String?, value: String?) = apply {
+                    if (key != null) pending[key] = value
+                }
 
                 override fun putStringSet(key: String?, values: MutableSet<String>?) = this
 
-                override fun putInt(key: String?, value: Int) = apply { if (key != null) pending[key] = value }
+                override fun putInt(key: String?, value: Int) = apply {
+                    if (key != null) pending[key] = value
+                }
 
-                override fun putLong(key: String?, value: Long) = apply { if (key != null) pending[key] = value }
+                override fun putLong(key: String?, value: Long) = apply {
+                    if (key != null) pending[key] = value
+                }
 
-                override fun putFloat(key: String?, value: Float) = apply { if (key != null) pending[key] = value }
+                override fun putFloat(key: String?, value: Float) = apply {
+                    if (key != null) pending[key] = value
+                }
 
-                override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) pending[key] = value }
+                override fun putBoolean(key: String?, value: Boolean) = apply {
+                    if (key != null) pending[key] = value
+                }
 
                 override fun remove(key: String?) = apply { if (key != null) removed.add(key) }
 
@@ -131,35 +153,23 @@ class ExtensionPermissionsTest {
         val executed = mutableListOf<String>()
         val execLatch = AtomicReference(CountDownLatch(1))
         val promptLatch = AtomicReference(CountDownLatch(1))
-        val registry =
-            CapabilityRegistry(
-                listOf(
-                    object : CapabilityProvider {
-                        override val capability: Capability = Capability.DISPLAY
-                        override val sliceName: String = "display"
-
-                        override fun requiresRuntimeGrant(method: String): Boolean = method != "read"
-
-                        override fun invoke(ctx: CallContext, method: String, args: LuaValue): LuaValue {
-                            executed.add(method)
-                            execLatch.get().countDown()
-                            return LuaValue.Bool(true)
-                        }
-                    }
-                )
-            )
+        val registry = displayRegistry { name ->
+            executed.add(name)
+            execLatch.get().countDown()
+        }
         val manifest =
             (ManifestLoader.load(
-                """
-                return {
-                  id = "permtest",
-                  name = "Perm Test",
-                  version = "1.0.0",
-                  api = 1,
-                  capabilities = { "display" },
-                }
-                """.trimIndent()
-            ) as ManifestResult.Ok)
+                    """
+                    return {
+                      id = "permtest",
+                      name = "Perm Test",
+                      version = "1.0.0",
+                      api = 3,
+                      capabilities = { "display" },
+                    }
+                    """
+                        .trimIndent()
+                ) as ManifestResult.Ok)
                 .manifest
         val entry =
             """
@@ -170,7 +180,7 @@ class ExtensionPermissionsTest {
               update = function(state, event)
                 if event.type == "click" then
                   kiri.spawn(function()
-                    kiri.await("display", event.id, {})
+                    kiri.display[event.id]({})
                     local s = kiri.state()
                     s.done = s.done + 1
                     kiri.commit(s)
@@ -182,7 +192,8 @@ class ExtensionPermissionsTest {
                 return kiri.ui.screen({ body = kiri.ui.note({ text = tostring(state.done) }) })
               end,
             }
-            """.trimIndent()
+            """
+                .trimIndent()
         val prelude = File("src/main/assets/extensions/_prelude.lua").readText()
         val nextDecision = AtomicReference<ExtensionGrant>(ExtensionGrant.Denied)
         val ready = CountDownLatch(1)
@@ -190,61 +201,156 @@ class ExtensionPermissionsTest {
 
         try {
             ExtensionSession(
-                manifest = manifest,
-                preludeSource = prelude,
-                entrySource = entry,
-                moduleLoader = { null },
-                capabilities = registry,
-                permissions = perms,
-                permissionHandler = { req ->
-                    prompts.add(req)
-                    val decision = nextDecision.get()
-                    promptLatch.get().countDown()
-                    decision
-                },
-            ).use { session ->
-                scope.launch {
-                    session.state.collect { if (it is UiScreenState.Ready) ready.countDown() }
+                    manifest = manifest,
+                    preludeSource = prelude,
+                    entrySource = entry,
+                    moduleLoader = { null },
+                    capabilities = registry,
+                    permissions = perms,
+                    permissionHandler = { req ->
+                        prompts.add(req)
+                        val decision = nextDecision.get()
+                        promptLatch.get().countDown()
+                        decision
+                    },
+                )
+                .use { session ->
+                    scope.launch {
+                        session.state.collect { if (it is UiScreenState.Ready) ready.countDown() }
+                    }
+                    session.start()
+                    assertTrue(ready.await(3, TimeUnit.SECONDS))
+
+                    execLatch.set(CountDownLatch(1))
+                    session.dispatchClick("status")
+                    assertTrue("status did not execute", execLatch.get().await(3, TimeUnit.SECONDS))
+                    assertEquals(listOf("status"), executed)
+                    assertEquals(0, prompts.size)
+
+                    nextDecision.set(ExtensionGrant.Denied)
+                    promptLatch.set(CountDownLatch(1))
+                    session.dispatchClick("set_density")
+                    assertTrue(
+                        "expected prompt for set_density",
+                        promptLatch.get().await(3, TimeUnit.SECONDS),
+                    )
+                    assertEquals(1, prompts.size)
+                    assertEquals(listOf("status"), executed)
+
+                    nextDecision.set(ExtensionGrant.Once)
+                    execLatch.set(CountDownLatch(1))
+                    session.dispatchClick("set_density")
+                    assertTrue(
+                        "set_density did not execute after Once grant",
+                        execLatch.get().await(3, TimeUnit.SECONDS),
+                    )
+                    assertEquals(2, prompts.size)
+                    assertEquals(listOf("status", "set_density"), executed)
+
+                    nextDecision.set(ExtensionGrant.Permanent)
+                    execLatch.set(CountDownLatch(1))
+                    session.dispatchClick("set_size")
+                    assertTrue(
+                        "set_size did not execute after Permanent grant",
+                        execLatch.get().await(3, TimeUnit.SECONDS),
+                    )
+                    assertEquals(3, prompts.size)
+                    assertEquals(listOf("status", "set_density", "set_size"), executed)
+
+                    execLatch.set(CountDownLatch(1))
+                    session.dispatchClick("set_size")
+                    assertTrue(
+                        "set_size did not execute on cached grant",
+                        execLatch.get().await(3, TimeUnit.SECONDS),
+                    )
+                    assertEquals("permanent grant should not prompt again", 3, prompts.size)
+                    assertEquals(listOf("status", "set_density", "set_size", "set_size"), executed)
                 }
-                session.start()
-                assertTrue(ready.await(3, TimeUnit.SECONDS))
-
-                execLatch.set(CountDownLatch(1))
-                session.dispatchClick("read")
-                assertTrue("read did not execute", execLatch.get().await(3, TimeUnit.SECONDS))
-                assertEquals(listOf("read"), executed)
-                assertEquals(0, prompts.size)
-
-                nextDecision.set(ExtensionGrant.Denied)
-                promptLatch.set(CountDownLatch(1))
-                session.dispatchClick("set_density")
-                assertTrue("expected prompt for set_density", promptLatch.get().await(3, TimeUnit.SECONDS))
-                assertEquals(1, prompts.size)
-                assertEquals(listOf("read"), executed)
-
-                nextDecision.set(ExtensionGrant.Once)
-                execLatch.set(CountDownLatch(1))
-                session.dispatchClick("set_density")
-                assertTrue("set_density did not execute after Once grant", execLatch.get().await(3, TimeUnit.SECONDS))
-                assertEquals(2, prompts.size)
-                assertEquals(listOf("read", "set_density"), executed)
-
-                nextDecision.set(ExtensionGrant.Permanent)
-                execLatch.set(CountDownLatch(1))
-                session.dispatchClick("set_size")
-                assertTrue("set_size did not execute after Permanent grant", execLatch.get().await(3, TimeUnit.SECONDS))
-                assertEquals(3, prompts.size)
-                assertEquals(listOf("read", "set_density", "set_size"), executed)
-
-                execLatch.set(CountDownLatch(1))
-                session.dispatchClick("set_size")
-                assertTrue("set_size did not execute on cached grant", execLatch.get().await(3, TimeUnit.SECONDS))
-                assertEquals("permanent grant should not prompt again", 3, prompts.size)
-                assertEquals(listOf("read", "set_density", "set_size", "set_size"), executed)
-            }
         } finally {
             scope.cancel()
         }
+    }
+
+    private fun displayRegistry(ran: (String) -> Unit): CapabilityRegistry {
+        val display =
+            apiNamespace("display") {
+                for (name in listOf("status", "set_size", "set_density")) {
+                    on(name) {
+                        ran(name)
+                        LuaValue.Nil
+                    }
+                }
+            }
+        return CapabilityRegistry({ _, _, _ -> LuaValue.Nil }, listOf(display))
+    }
+
+    /**
+     * Two calls that need the same grant, made at once. Returns what ran and how often the user was
+     * asked.
+     */
+    private fun callTwiceAtOnce(grant: ExtensionGrant): Pair<Set<String>, Int> {
+        val executed = Collections.synchronizedSet(mutableSetOf<String>())
+        val both = CountDownLatch(2)
+        val registry = displayRegistry { name ->
+            executed.add(name)
+            both.countDown()
+        }
+        val manifest =
+            (ManifestLoader.load(
+                    """return { id = "atonce", name = "At once", version = "1.0.0", api = 3, capabilities = { "display" } }"""
+                ) as ManifestResult.Ok)
+                .manifest
+        val entry =
+            """
+            return {
+              init = function()
+                kiri.spawn(function() kiri.display.set_size({}) end)
+                kiri.spawn(function() kiri.display.set_density({}) end)
+                return {}
+              end,
+              view = function() return kiri.ui.screen({ body = kiri.ui.note({ text = "" }) }) end,
+            }
+            """
+                .trimIndent()
+        var askedCount = 0
+        ExtensionSession(
+                manifest = manifest,
+                preludeSource = File("src/main/assets/extensions/_prelude.lua").readText(),
+                entrySource = entry,
+                moduleLoader = { null },
+                capabilities = registry,
+                permissions = ExtensionPermissions(FakeSharedPreferences()) { 1_000L },
+            )
+            .use { session ->
+                session.start()
+                runBlocking {
+                    withTimeoutOrNull(PROMPTS_MS_MAX) {
+                        while (executed.size < 2) {
+                            val request =
+                                session.permissionRequest.first { it != null || executed.size == 2 }
+                            if (request == null) break
+                            askedCount += 1
+                            session.completePermission(grant)
+                            yield()
+                        }
+                    }
+                }
+                both.await(1, TimeUnit.SECONDS)
+            }
+        return executed.toSet() to askedCount
+    }
+
+    @Test
+    fun `a lasting grant answers every call that was waiting for it`() {
+        assertEquals(
+            setOf("set_size", "set_density") to 1,
+            callTwiceAtOnce(ExtensionGrant.Permanent),
+        )
+    }
+
+    @Test
+    fun `calls made at once are asked about one after the other when each is allowed once`() {
+        assertEquals(setOf("set_size", "set_density") to 2, callTwiceAtOnce(ExtensionGrant.Once))
     }
 
     @Test
@@ -252,36 +358,22 @@ class ExtensionPermissionsTest {
         val prefs = FakeSharedPreferences()
         val perms = ExtensionPermissions(prefs) { 1_000L }
         val calls = mutableListOf<String>()
-        val registry =
-            CapabilityRegistry(
-                listOf(
-                    object : CapabilityProvider {
-                        override val capability: Capability = Capability.DISPLAY
-                        override val sliceName: String = "display"
-
-                        override fun requiresRuntimeGrant(method: String): Boolean = true
-
-                        override fun invoke(ctx: CallContext, method: String, args: LuaValue): LuaValue {
-                            calls.add(method)
-                            return LuaValue.Bool(true)
-                        }
-                    }
-                )
-            )
+        val registry = displayRegistry { name -> calls.add(name) }
         val manifest =
             (ManifestLoader.load(
-                """
-                return {
-                  id = "boot_mod",
-                  name = "Boot Mod",
-                  version = "1.0.0",
-                  api = 1,
-                  has_ui = false,
-                  capabilities = { "display" },
-                  hooks = { on_server_start = true },
-                }
-                """.trimIndent()
-            ) as ManifestResult.Ok)
+                    """
+                    return {
+                      id = "boot_mod",
+                      name = "Boot Mod",
+                      version = "1.0.0",
+                      api = 3,
+                      has_ui = false,
+                      capabilities = { "display" },
+                      hooks = { on_server_start = true },
+                    }
+                    """
+                        .trimIndent()
+                ) as ManifestResult.Ok)
                 .manifest
         assertFalse(manifest.hasUi)
         assertTrue(manifest.hooks.onServerStart)
@@ -289,21 +381,27 @@ class ExtensionPermissionsTest {
             """
             return {
               on_server_start = function(info)
-                kiri.call("display", "set_density", { density = info.uid })
+                kiri.display.set_density({ density = info.uid })
               end,
             }
-            """.trimIndent()
+            """
+                .trimIndent()
         val prelude = File("src/main/assets/extensions/_prelude.lua").readText()
         val runner = ExtensionHeadlessRunner(prelude, registry, perms)
         val payload = LuaValue.map("uid" to LuaValue.of(2000), "sdk" to LuaValue.of(36))
 
         val denied = runner.callHook(manifest, entry, "on_server_start", payload)
-        assertTrue("expected permission denial before grant", denied is LuaResult.Err)
+        assertTrue("a refusal is an answer: $denied", denied is LuaResult.Ok)
         assertTrue(calls.isEmpty())
 
         perms.record(manifest.id, Capability.DISPLAY, ExtensionGrant.Permanent)
         val allowed = runner.callHook(manifest, entry, "on_server_start", payload)
         assertTrue("expected success after grant: $allowed", allowed is LuaResult.Ok)
         assertEquals(listOf("set_density"), calls)
+    }
+
+    private companion object {
+        /** The first prompt comes with the VM's start. */
+        const val PROMPTS_MS_MAX = 3_000L
     }
 }

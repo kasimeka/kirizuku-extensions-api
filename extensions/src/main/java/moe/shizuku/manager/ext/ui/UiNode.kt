@@ -20,9 +20,7 @@ data class UiBreadcrumbItem(
     val label: String,
 )
 
-data class UiBreadcrumbs(
-    val items: List<UiBreadcrumbItem>,
-)
+data class UiBreadcrumbs(val items: List<UiBreadcrumbItem>)
 
 data class UiFabMenu(
     val id: String,
@@ -38,6 +36,8 @@ data class UiDrawerItem(
     val icon: String? = null,
     val selected: Boolean = false,
     val badge: String? = null,
+    /** A button at the item's end. */
+    val action: UiAction? = null,
 )
 
 data class UiDrawerSection(
@@ -59,10 +59,18 @@ data class UiAction(
     val enabled: Boolean = true,
 )
 
+/** What the button before a top bar's title does. */
+enum class UiNavigation {
+    NONE,
+    BACK,
+    /** Opens the screen's drawer; Back stays with the system. */
+    DRAWER,
+}
+
 data class UiTopBar(
     val title: String,
     val subtitle: String? = null,
-    val back: Boolean = true,
+    val navigation: UiNavigation = UiNavigation.BACK,
     val backId: String? = null,
     val refresh: Boolean = false,
     val refreshing: Boolean = false,
@@ -175,7 +183,9 @@ sealed interface UiNode {
         val fillHeight: Boolean = false,
     ) : UiNode
 
-    /** A continuous list of which the extension holds only [window]; [items] are that window's rows. */
+    /**
+     * A continuous list of which the extension holds only [window]; [items] are that window's rows.
+     */
     data class PagedList(
         val id: String,
         val window: ListWindow,
@@ -210,7 +220,9 @@ sealed interface UiNode {
         val supporting: String? = null,
         val icon: String? = null,
         val iconDrawable: String? = null,
-        /** The `thumbnail` of a `files.read` entry, drawn in place of the icon once there is one. */
+        /**
+         * The `thumbnail` of a `files.read` entry, drawn in place of the icon once there is one.
+         */
         val thumbnail: String? = null,
         val trailingChevron: Boolean = false,
         val trailingText: String? = null,
@@ -379,7 +391,11 @@ sealed interface UiNode {
 
     data class Loading(val text: String? = null) : UiNode
 
-    data class ErrorCard(val message: String, val actionId: String? = null, val actionLabel: String? = null) : UiNode
+    data class ErrorCard(
+        val message: String,
+        val actionId: String? = null,
+        val actionLabel: String? = null,
+    ) : UiNode
 
     data class Grid(
         val columns: Int = 3,
@@ -539,6 +555,7 @@ sealed interface UiDialog {
         val title: String,
         val label: String,
         val initial: String,
+        val confirmLabel: String? = null,
     ) : UiDialog
 
     data class Progress(

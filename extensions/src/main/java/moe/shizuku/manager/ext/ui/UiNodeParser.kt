@@ -8,7 +8,9 @@ import moe.shizuku.manager.ext.vm.asIntOrNull
 import moe.shizuku.manager.ext.vm.asMapOrNull
 import moe.shizuku.manager.ext.vm.asStrOrNull
 
-/** Parses declarative Lua UI tables into strongly typed [UiScreenNode] trees with depth/node bounds. */
+/**
+ * Parses declarative Lua UI tables into strongly typed [UiScreenNode] trees with depth/node bounds.
+ */
 object UiNodeParser {
     private const val NODES_MAX = 16_384
     private const val DEPTH_MAX = 24
@@ -23,7 +25,18 @@ object UiNodeParser {
     private const val TEXT_LINES_MAX = 200
 
     fun parseScreen(root: LuaValue): UiScreenNode {
-        val map = root.asMapOrNull() ?: return UiScreenNode(null, null, null, null, null, UiNode.ErrorCard("screen must be a table"), null, null)
+        val map =
+            root.asMapOrNull()
+                ?: return UiScreenNode(
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    UiNode.ErrorCard("screen must be a table"),
+                    null,
+                    null,
+                )
         val counter = Counter()
         return UiScreenNode(
             topBar = map["top_bar"]?.let { parseTopBar(it) },
@@ -71,7 +84,8 @@ object UiNodeParser {
             m["sections"].asArrayOrNull().orEmpty().take(DRAWER_SECTIONS_MAX).mapNotNull { sec ->
                 val sm = sec.asMapOrNull() ?: return@mapNotNull null
                 val items =
-                    sm["items"].asArrayOrNull().orEmpty().take(DRAWER_ITEMS_MAX).mapNotNull { item ->
+                    sm["items"].asArrayOrNull().orEmpty().take(DRAWER_ITEMS_MAX).mapNotNull { item
+                        ->
                         val im = item.asMapOrNull() ?: return@mapNotNull null
                         val itemId = im["id"].asStrOrNull() ?: return@mapNotNull null
                         UiDrawerItem(
@@ -80,6 +94,10 @@ object UiNodeParser {
                             icon = im["icon"].asStrOrNull(),
                             selected = im["selected"].asBoolOrNull() == true,
                             badge = im["badge"].asStrOrNull(),
+                            action =
+                                im["action"]?.let {
+                                    parseActions(LuaValue.Array(listOf(it))).firstOrNull()
+                                },
                         )
                     }
                 UiDrawerSection(title = sm["title"].asStrOrNull(), items = items)
@@ -121,13 +139,22 @@ object UiNodeParser {
             )
         }
 
+    private fun parseNavigation(topBar: Map<String, LuaValue>): UiNavigation =
+        when (topBar["navigation"].asStrOrNull()) {
+            "none" -> UiNavigation.NONE
+            "back" -> UiNavigation.BACK
+            "drawer" -> UiNavigation.DRAWER
+            else ->
+                if (topBar["back"].asBoolOrNull() == false) UiNavigation.NONE else UiNavigation.BACK
+        }
+
     private fun parseTopBar(raw: LuaValue): UiTopBar? {
         val m = raw.asMapOrNull() ?: return null
         val title = m["title"].asStrOrNull() ?: ""
         return UiTopBar(
             title = title,
             subtitle = m["subtitle"].asStrOrNull(),
-            back = m["back"].asBoolOrNull() ?: true,
+            navigation = parseNavigation(m),
             backId = m["back_id"].asStrOrNull(),
             refresh = m["refresh"].asBoolOrNull() == true,
             refreshing = m["refreshing"].asBoolOrNull() == true,
@@ -215,12 +242,18 @@ object UiNodeParser {
                 val tabMap = entry.asMapOrNull() ?: return@mapNotNull null
                 val tabId = tabMap["id"].asStrOrNull() ?: return@mapNotNull null
                 val label = tabMap["label"].asStrOrNull() ?: tabId
-                val content = tabMap["content"]?.let { parseNode(it, counter, depth + 1) } ?: return@mapNotNull null
+                val content =
+                    tabMap["content"]?.let { parseNode(it, counter, depth + 1) }
+                        ?: return@mapNotNull null
                 UiTabItem(id = tabId, label = label, content = content)
             }
         return UiTabs(
             id = id,
-            selectedIndex = (m["selected_index"].asIntOrNull() ?: 0).coerceIn(0, (items.size - 1).coerceAtLeast(0)),
+            selectedIndex =
+                (m["selected_index"].asIntOrNull() ?: 0).coerceIn(
+                    0,
+                    (items.size - 1).coerceAtLeast(0),
+                ),
             items = items,
             swipeEnabled = m["swipe_enabled"].asBoolOrNull() ?: true,
         )
@@ -229,7 +262,10 @@ object UiNodeParser {
     private fun parseChip(raw: LuaValue): UiStatusChip? {
         val m = raw.asMapOrNull() ?: return null
         val text = m["text"].asStrOrNull() ?: return null
-        return UiStatusChip(text = text, emphasis = ChipEmphasis.fromId(m["emphasis"].asStrOrNull()))
+        return UiStatusChip(
+            text = text,
+            emphasis = ChipEmphasis.fromId(m["emphasis"].asStrOrNull()),
+        )
     }
 
     private fun parseChildren(raw: LuaValue?, counter: Counter, depth: Int): List<UiNode> =
@@ -238,14 +274,21 @@ object UiNodeParser {
     private fun parsePagedList(m: Map<String, LuaValue>, counter: Counter, depth: Int): UiNode {
         val id = m["id"].asStrOrNull() ?: return UiNode.Note("paged_list needs an id", error = true)
         val items =
-            m["items"].asArrayOrNull().orEmpty().take(ListWindow.ROWS_MAX).map { parseNode(it, counter, depth + 1) }
+            m["items"].asArrayOrNull().orEmpty().take(ListWindow.ROWS_MAX).map {
+                parseNode(it, counter, depth + 1)
+            }
         val offset = (m["offset"].asIntOrNull() ?: 0).coerceAtLeast(0)
         val total = (m["total"].asIntOrNull() ?: 0).coerceAtLeast(offset + items.size)
-        return UiNode.PagedList(id = id, window = ListWindow(total = total, offset = offset, loaded = items.size), items = items)
+        return UiNode.PagedList(
+            id = id,
+            window = ListWindow(total = total, offset = offset, loaded = items.size),
+            items = items,
+        )
     }
 
     fun parseNode(raw: LuaValue, counter: Counter = Counter(), depth: Int = 0): UiNode {
-        if (depth > DEPTH_MAX || !counter.take()) return UiNode.Note("UI tree limit exceeded", error = true)
+        if (depth > DEPTH_MAX || !counter.take())
+            return UiNode.Note("UI tree limit exceeded", error = true)
         val m = raw.asMapOrNull() ?: return UiNode.Note("UI node must be a table", error = true)
         return when (val type = m["type"].asStrOrNull()) {
             "list" ->
@@ -258,7 +301,11 @@ object UiNodeParser {
                     fillHeight = m["fill_height"].asBoolOrNull() == true,
                 )
             "paged_list" -> parsePagedList(m, counter, depth)
-            "column" -> UiNode.Column(parseChildren(m["children"], counter, depth), m["spacing_dp"].asIntOrNull() ?: 8)
+            "column" ->
+                UiNode.Column(
+                    parseChildren(m["children"], counter, depth),
+                    m["spacing_dp"].asIntOrNull() ?: 8,
+                )
             "row" ->
                 UiNode.Row(
                     children = parseChildren(m["children"], counter, depth),
@@ -266,10 +313,15 @@ object UiNodeParser {
                     scrollable = m["scrollable"].asBoolOrNull() == true,
                     imePadding = m["ime_padding"].asBoolOrNull() == true,
                 )
-            "flow_row" -> UiNode.FlowRow(parseChildren(m["children"], counter, depth), m["spacing_dp"].asIntOrNull() ?: 8)
+            "flow_row" ->
+                UiNode.FlowRow(
+                    parseChildren(m["children"], counter, depth),
+                    m["spacing_dp"].asIntOrNull() ?: 8,
+                )
             "segmented_card" ->
                 UiNode.SegmentedCard(
-                    child = m["child"]?.let { parseNode(it, counter, depth + 1) } ?: UiNode.Empty(""),
+                    child =
+                        m["child"]?.let { parseNode(it, counter, depth + 1) } ?: UiNode.Empty(""),
                     selected = m["selected"].asBoolOrNull() == true,
                     dimmed = m["dimmed"].asBoolOrNull() == true,
                     tone = CardTone.fromId(m["tone"].asStrOrNull()),
@@ -333,7 +385,11 @@ object UiNodeParser {
                 )
             "section_header" -> UiNode.SectionHeader(m["text"].asStrOrNull().orEmpty())
             "section_title" -> UiNode.SectionTitle(m["text"].asStrOrNull().orEmpty())
-            "note" -> UiNode.Note(m["text"].asStrOrNull().orEmpty(), error = m["error"].asBoolOrNull() == true)
+            "note" ->
+                UiNode.Note(
+                    m["text"].asStrOrNull().orEmpty(),
+                    error = m["error"].asBoolOrNull() == true,
+                )
             "text" ->
                 UiNode.TextBlock(
                     text = m["text"].asStrOrNull().orEmpty(),
@@ -442,7 +498,9 @@ object UiNodeParser {
                     caption = m["caption"].asStrOrNull().orEmpty(),
                     detail = m["detail"].asStrOrNull().orEmpty(),
                     values =
-                        m["values"].asArrayOrNull().orEmpty()
+                        m["values"]
+                            .asArrayOrNull()
+                            .orEmpty()
                             .take(SPARKLINE_POINTS_MAX)
                             .mapNotNull { it.asDoubleOrNull()?.toFloat() }
                             .filter { it.isFinite() },
@@ -452,17 +510,24 @@ object UiNodeParser {
                 val columns = (m["columns"].asIntOrNull() ?: 3).coerceIn(1, 6)
                 val spacingDp = (m["spacing_dp"].asIntOrNull() ?: 8).coerceIn(0, 32)
                 val children =
-                    m["children"].asArrayOrNull().orEmpty().take(GRID_CHILDREN_MAX).map { parseNode(it, counter, depth + 1) }
+                    m["children"].asArrayOrNull().orEmpty().take(GRID_CHILDREN_MAX).map {
+                        parseNode(it, counter, depth + 1)
+                    }
                 UiNode.Grid(columns = columns, spacingDp = spacingDp, children = children)
             }
             "surface" -> {
-                val child = m["child"]?.let { parseNode(it, counter, depth + 1) } ?: UiNode.Empty("")
+                val child =
+                    m["child"]?.let { parseNode(it, counter, depth + 1) } ?: UiNode.Empty("")
                 val id = m["id"].asStrOrNull()
                 val value = m["value"].asStrOrNull()
                 val action =
                     when {
                         id != null && value != null ->
-                            SurfaceAction.Selectable(id, value, m["selected"].asBoolOrNull() == true)
+                            SurfaceAction.Selectable(
+                                id,
+                                value,
+                                m["selected"].asBoolOrNull() == true,
+                            )
                         id != null -> SurfaceAction.Clickable(id)
                         else -> SurfaceAction.Static
                     }
@@ -479,9 +544,9 @@ object UiNodeParser {
             }
             "swatch_strip" -> {
                 val argbs =
-                    m["argbs"].asArrayOrNull().orEmpty()
-                        .take(STRIP_SWATCHES_MAX)
-                        .mapNotNull { it.asIntOrNull() }
+                    m["argbs"].asArrayOrNull().orEmpty().take(STRIP_SWATCHES_MAX).mapNotNull {
+                        it.asIntOrNull()
+                    }
                 UiNode.SwatchStrip(
                     argbs = argbs,
                     heightDp = (m["height_dp"].asIntOrNull() ?: 10).coerceIn(2, 64),
@@ -498,7 +563,9 @@ object UiNodeParser {
                 )
             "code_log" -> {
                 val lines =
-                    m["lines"].asArrayOrNull().orEmpty().take(LOG_LINES_MAX).mapIndexedNotNull { idx, entry ->
+                    m["lines"].asArrayOrNull().orEmpty().take(LOG_LINES_MAX).mapIndexedNotNull {
+                        idx,
+                        entry ->
                         val lm = entry.asMapOrNull() ?: return@mapIndexedNotNull null
                         UiLogLine(
                             id = lm["id"].asStrOrNull() ?: idx.toString(),
@@ -564,6 +631,7 @@ object UiNodeParser {
                     title = title,
                     label = m["label"].asStrOrNull().orEmpty(),
                     initial = m["initial"].asStrOrNull().orEmpty(),
+                    confirmLabel = m["confirm_label"].asStrOrNull(),
                 )
             "progress_dialog" ->
                 UiDialog.Progress(
@@ -585,7 +653,8 @@ object UiNodeParser {
                 UiDialog.Cancel(
                     id = id,
                     title = title,
-                    content = m["content"]?.let { parseNode(it, counter, depth + 1) } ?: UiNode.Empty(""),
+                    content =
+                        m["content"]?.let { parseNode(it, counter, depth + 1) } ?: UiNode.Empty(""),
                 )
             else -> null
         }

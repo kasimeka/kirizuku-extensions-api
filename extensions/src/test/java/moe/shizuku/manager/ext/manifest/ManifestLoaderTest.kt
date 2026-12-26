@@ -18,12 +18,13 @@ class ManifestLoaderTest {
                     version = "1.2.3",
                     description = "Example tool",
                     icon = "outlined.shield",
-                    api = 1,
+                    api = 3,
                     min_sdk = 30,
                     capabilities = { "power.actions", "prefs" },
                     hooks = { is_active = true, switch = true },
                 }
-                """.trimIndent()
+                """
+                    .trimIndent()
             )
         assertTrue("expected Ok, got $result", result is ManifestResult.Ok)
         val manifest = (result as ManifestResult.Ok).manifest
@@ -33,6 +34,35 @@ class ManifestLoaderTest {
         assertEquals(setOf(Capability.POWER_ACTIONS, Capability.PREFS), manifest.capabilities)
         assertTrue(manifest.hooks.isActive)
         assertTrue(manifest.hooks.switch)
+    }
+
+    private fun translated(translations: String) =
+        ManifestLoader.load(
+            """return { id = "x", name = "Power", description = "Reboot", version = "1", api = 3, translations = $translations }"""
+        )
+
+    @Test
+    fun `is named in the closest language it is translated to, and its own counts as English`() {
+        val source =
+            """{ ["zh-Hans"] = { name = "电源", description = "重启" }, de = { description = "Neustart" } }"""
+        val manifest = (translated(source) as ManifestResult.Ok).manifest
+        fun namedIn(vararg languages: String) =
+            manifest.inFirstOf(languages.asList()).let { it.name to it.description }
+        assertEquals("电源" to "重启", namedIn("zh-Hans-CN", "zh-CN", "zh-Hans", "zh"))
+        assertEquals("Power" to "Neustart", namedIn("de-DE", "de", "zh-Hans"))
+        assertEquals("Power" to "Reboot", namedIn("en-US", "en", "zh-Hans"))
+        assertEquals("Power" to "Reboot", namedIn("fr"))
+    }
+
+    @Test
+    fun `a translation that cannot be shown is refused`() {
+        listOf(
+                "\"no\"",
+                """{ ["Chinese!"] = { name = "x" } }""",
+                """{ de = { name = "" } }""",
+                """{ de = { name = "Kirizuku" } }""",
+            )
+            .forEach { assertTrue(it, translated(it) is ManifestResult.Err) }
     }
 
     @Test
@@ -45,11 +75,12 @@ class ManifestLoaderTest {
                         id = "single_file",
                         name = "Single File",
                         version = "0.1.0",
-                        api = 1,
+                        api = 3,
                     },
                     init = function() return {} end,
                 }
-                """.trimIndent()
+                """
+                    .trimIndent()
             )
         assertTrue("expected Ok, got $result", result is ManifestResult.Ok)
         assertEquals("single_file", (result as ManifestResult.Ok).manifest.id.value)
@@ -57,28 +88,38 @@ class ManifestLoaderTest {
 
     @Test
     fun `rejects invalid id api capability and traversal`() {
-        assertTrue(ManifestLoader.load("""return { id = "../bad", name = "X", version = "1", api = 1 }""") is ManifestResult.Err)
-        assertTrue(ManifestLoader.load("""return { id = "ok", name = "X", version = "1", api = 99 }""") is ManifestResult.Err)
         assertTrue(
-            ManifestLoader.load("""return { id = "ok", name = "X", version = "1", api = 1, capabilities = { "nope" } }""")
+            ManifestLoader.load("""return { id = "../bad", name = "X", version = "1", api = 3 }""")
                 is ManifestResult.Err
         )
         assertTrue(
-            ManifestLoader.load("""return { id = "ok", name = "X", version = "1", api = 1, entry = "../evil.lua" }""")
+            ManifestLoader.load("""return { id = "ok", name = "X", version = "1", api = 99 }""")
                 is ManifestResult.Err
+        )
+        assertTrue(
+            ManifestLoader.load(
+                """return { id = "ok", name = "X", version = "1", api = 3, capabilities = { "nope" } }"""
+            ) is ManifestResult.Err
+        )
+        assertTrue(
+            ManifestLoader.load(
+                """return { id = "ok", name = "X", version = "1", api = 3, entry = "../evil.lua" }"""
+            ) is ManifestResult.Err
         )
     }
 
     @Test
-    fun `accepts every api version up to the current one`() {
-        for (api in 1..ExtensionManifest.CURRENT_API_VERSION) {
-            val result = ManifestLoader.load("""return { id = "ok", name = "X", version = "1", api = $api }""")
-            assertTrue("api $api: $result", result is ManifestResult.Ok)
+    fun `an extension of another api is refused with both versions`() {
+        for (api in listOf(1, 2, 4)) {
+            val result =
+                ManifestLoader.load(
+                    """return { id = "ok", name = "X", version = "1", api = $api }"""
+                )
+            assertEquals(
+                ManifestResult.Err("manifest.api is $api, and this app runs extensions of api 3"),
+                result,
+            )
         }
-        val newer = ExtensionManifest.CURRENT_API_VERSION + 1
-        assertTrue(
-            ManifestLoader.load("""return { id = "ok", name = "X", version = "1", api = $newer }""") is ManifestResult.Err
-        )
     }
 
     @Test
@@ -87,8 +128,9 @@ class ManifestLoaderTest {
             ManifestLoader.load(
                 """
                 kiri._host_call("power.actions", "reboot", {})
-                return { id = "ok", name = "X", version = "1", api = 1 }
-                """.trimIndent()
+                return { id = "ok", name = "X", version = "1", api = 3 }
+                """
+                    .trimIndent()
             )
         assertTrue("expected Err, got $result", result is ManifestResult.Err)
         assertTrue((result as ManifestResult.Err).reason.contains("disabled"))

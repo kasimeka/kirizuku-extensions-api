@@ -11,10 +11,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import moe.shizuku.manager.ext.cap.CallContext
+import moe.shizuku.manager.ext.api.apiNamespace
 import moe.shizuku.manager.ext.cap.Capability
-import moe.shizuku.manager.ext.cap.CapabilityProvider
 import moe.shizuku.manager.ext.cap.CapabilityRegistry
+import moe.shizuku.manager.ext.cap.CoreFunctions
 import moe.shizuku.manager.ext.manifest.ExtensionHooks
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ExtensionManifest
@@ -28,6 +28,11 @@ class ExtensionSessionTest {
 
     private fun prelude(): String = File("src/main/assets/extensions/_prelude.lua").readText()
 
+    private val noCore = CoreFunctions { _, _, _ -> LuaValue.Nil }
+
+    private fun prefsRegistry(get: () -> LuaValue): CapabilityRegistry =
+        CapabilityRegistry(noCore, listOf(apiNamespace("prefs") { on("get") { get() } }))
+
     private fun manifest(caps: Set<Capability> = setOf(Capability.PREFS)): ExtensionManifest =
         ExtensionManifest(
             id = ExtensionId.parse("session_test")!!,
@@ -35,7 +40,6 @@ class ExtensionSessionTest {
             version = "1.0.0",
             description = "",
             icon = "outlined.widgets",
-            api = 1,
             minSdk = 24,
             entry = "init.lua",
             capabilities = caps,
@@ -44,18 +48,7 @@ class ExtensionSessionTest {
 
     @Test
     fun `mounts view dispatches click and resumes async coroutine job`() {
-        val registry =
-            CapabilityRegistry(
-                listOf(
-                    object : CapabilityProvider {
-                        override val capability: Capability = Capability.PREFS
-                        override val sliceName: String = "prefs"
-
-                        override fun invoke(ctx: CallContext, method: String, args: LuaValue): LuaValue =
-                            LuaValue.Bool(true)
-                    }
-                )
-            )
+        val registry = prefsRegistry { LuaValue.Bool(true) }
         val entry =
             """
             local ui = kiri.ui
@@ -67,7 +60,7 @@ class ExtensionSessionTest {
                 if event.type == "click" and event.id == "load" then
                   state.text = "loading"
                   kiri.spawn(function()
-                    local v = kiri.await("prefs", "get_bool", { key = "k" })
+                    local v = kiri.value(kiri.prefs.get({ key = "k" }))
                     local s = kiri.state()
                     s.text = v and "loaded-async" or "false"
                     kiri.commit(s)
@@ -82,7 +75,8 @@ class ExtensionSessionTest {
                 })
               end,
             }
-            """.trimIndent()
+            """
+                .trimIndent()
 
         val initialReady = CountDownLatch(1)
         val asyncReady = CountDownLatch(1)
@@ -103,7 +97,10 @@ class ExtensionSessionTest {
                 session.start()
                 assertTrue("initial view timed out", initialReady.await(5, TimeUnit.SECONDS))
                 session.dispatchClick("load")
-                assertTrue("async coroutine view timed out (last=$latestText)", asyncReady.await(5, TimeUnit.SECONDS))
+                assertTrue(
+                    "async coroutine view timed out (last=$latestText)",
+                    asyncReady.await(5, TimeUnit.SECONDS),
+                )
                 assertEquals("loaded-async", latestText)
             }
         } finally {
@@ -113,32 +110,24 @@ class ExtensionSessionTest {
 
     @Test
     fun `isolates capability denial as Failed state`() {
-        val registry =
-            CapabilityRegistry(
-                listOf(
-                    object : CapabilityProvider {
-                        override val capability: Capability = Capability.SHELL
-                        override val sliceName: String = "shell"
-
-                        override fun invoke(ctx: CallContext, method: String, args: LuaValue): LuaValue = LuaValue.Nil
-                    }
-                )
-            )
+        val registry = CapabilityRegistry(noCore)
         val entry =
             """
             return {
               init = function()
-                kiri.call("shell", "exec", { cmd = "id" })
+                kiri.shell.run({ command = "id" })
                 return {}
               end,
               view = function() return kiri.ui.screen({}) end,
             }
-            """.trimIndent()
+            """
+                .trimIndent()
         val failed = CountDownLatch(1)
         var msg = ""
         val observerScope = CoroutineScope(Dispatchers.Default)
         try {
-            ExtensionSession(manifest(emptySet()), prelude(), entry, { null }, registry).use { session ->
+            ExtensionSession(manifest(emptySet()), prelude(), entry, { null }, registry).use {
+                session ->
                 observerScope.launch {
                     session.state.collect { st ->
                         if (st is UiScreenState.Failed) {
@@ -149,7 +138,7 @@ class ExtensionSessionTest {
                 }
                 session.start()
                 assertTrue("expected Failed state", failed.await(5, TimeUnit.SECONDS))
-                assertTrue("expected capability message, got: $msg", msg.contains("lacks capability"))
+                assertTrue("expected capability message, got: $msg", msg.contains("needs 'shell'"))
             }
         } finally {
             observerScope.cancel()
@@ -159,20 +148,26 @@ class ExtensionSessionTest {
     /** Runs [entry] and [steps], then waits until [done] holds for the session. */
     private fun runSession(
         entry: String,
-        registry: CapabilityRegistry = CapabilityRegistry(emptyList()),
+        registry: CapabilityRegistry = CapabilityRegistry(noCore),
         steps: (ExtensionSession) -> Unit,
         done: (UiScreenState, UiNavRequest?) -> Boolean,
     ) {
-        ExtensionSession(manifest(), prelude(), entry.trimIndent(), { null }, registry).use { session ->
+        ExtensionSession(manifest(), prelude(), entry.trimIndent(), { null }, registry).use {
+            session ->
             session.start()
             steps(session)
             runBlocking {
-                withTimeout(5_000) { combine(session.state, session.navRequest, ::Pair).first { done(it.first, it.second) } }
+                withTimeout(5_000) {
+                    combine(session.state, session.navRequest, ::Pair).first {
+                        done(it.first, it.second)
+                    }
+                }
             }
         }
     }
 
-    private fun title(state: UiScreenState): String? = (state as? UiScreenState.Ready)?.screen?.topBar?.title
+    private fun title(state: UiScreenState): String? =
+        (state as? UiScreenState.Ready)?.screen?.topBar?.title
 
     private val folders =
         """
@@ -212,31 +207,26 @@ class ExtensionSessionTest {
     @Test
     fun `back leaves the extension from its first screen and from a failed one`() {
         runSession(folders, steps = { it.dispatchBack() }) { _, nav -> nav == UiNavRequest.Leave }
-        runSession("return { init = function() error('broken') end }", steps = { it.dispatchBack() }) { state, nav ->
+        runSession(
+            "return { init = function() error('broken') end }",
+            steps = { it.dispatchBack() },
+        ) { state, nav ->
             state is UiScreenState.Failed && nav == UiNavRequest.Leave
         }
     }
 
     @Test
     fun `a refused host call ends its coroutine and not the extension`() {
-        val refusing =
-            object : CapabilityProvider {
-                override val capability: Capability = Capability.PREFS
-                override val sliceName: String = "prefs"
-
-                override fun invoke(ctx: CallContext, method: String, args: LuaValue): LuaValue =
-                    throw SecurityException("permission denied")
-            }
         val entry =
             """
             return {
               init = function() return { taps = 0 } end,
               update = function(state, event)
                 if event.id == "ask" then
-                  kiri.spawn(function() kiri.await("prefs", "get_bool", { key = "k" }) end)
+                  kiri.spawn(function() kiri.sleep_ms(1) end)
                 else
                   kiri.spawn(function()
-                    pcall(kiri.await, "prefs", "get_bool", { key = "k" })
+                    pcall(kiri.sleep_ms, 1)
                     state.taps = state.taps + 1
                     kiri.commit(state)
                   end)
@@ -250,7 +240,7 @@ class ExtensionSessionTest {
             """
         runSession(
             entry,
-            CapabilityRegistry(listOf(refusing)),
+            CapabilityRegistry({ _, _, _ -> throw SecurityException("permission denied") }),
             steps = { session ->
                 session.dispatchClick("ask")
                 session.dispatchClick("tap")

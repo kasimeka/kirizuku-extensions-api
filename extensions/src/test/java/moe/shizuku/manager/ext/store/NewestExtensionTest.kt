@@ -5,6 +5,7 @@ import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.manifest.ExtensionHooks
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ExtensionManifest
+import moe.shizuku.manager.ext.manifest.ManifestText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -17,7 +18,6 @@ class NewestExtensionTest {
             version = version,
             description = "Files on the phone",
             icon = ExtensionManifest.DEFAULT_ICON,
-            api = 1,
             minSdk = 24,
             entry = ExtensionManifest.DEFAULT_ENTRY,
             capabilities = setOf(Capability.FILES_READ),
@@ -30,8 +30,11 @@ class NewestExtensionTest {
     private fun downloaded(version: String, enabled: Boolean = true) =
         InstalledExtension(manifest(version), ExtensionSource.User(File("files")), enabled)
 
-    private fun checkWins(expected: InstalledExtension, builtIn: InstalledExtension, downloaded: InstalledExtension) =
-        assertEquals(listOf(expected), ExtensionStore.newestOf(listOf(builtIn), listOf(downloaded)))
+    private fun checkWins(
+        expected: InstalledExtension,
+        builtIn: InstalledExtension,
+        downloaded: InstalledExtension,
+    ) = assertEquals(listOf(expected), ExtensionStore.newestOf(listOf(builtIn), listOf(downloaded)))
 
     @Test
     fun `an app update with a newer copy takes over from the downloaded one`() {
@@ -50,7 +53,11 @@ class NewestExtensionTest {
 
     @Test
     fun `the newest is also the one shown while the extension is off`() {
-        checkWins(builtIn("2.1.0", enabled = false), builtIn("2.1.0", enabled = false), downloaded("2.0.4", enabled = false))
+        checkWins(
+            builtIn("2.1.0", enabled = false),
+            builtIn("2.1.0", enabled = false),
+            downloaded("2.0.4", enabled = false),
+        )
     }
 
     @Test
@@ -58,6 +65,18 @@ class NewestExtensionTest {
         val remembered = ExtensionStore.encodeManifest(manifest("2.0.4"), "version 2.0.4")
 
         assertEquals(manifest("2.0.4"), ExtensionStore.cachedManifest(remembered, "version 2.0.4"))
+        val translated =
+            manifest("2.0.4").copy(translations = mapOf("zh-Hans" to ManifestText("文件", "浏览")))
+        assertEquals(
+            translated,
+            ExtensionStore.cachedManifest(ExtensionStore.encodeManifest(translated, "x"), "x"),
+        )
         assertNull(ExtensionStore.cachedManifest(remembered, "version 2.1.0"))
+        assertNull(
+            ExtensionStore.cachedManifest(
+                remembered.replace("\"api\":3", "\"api\":2"),
+                "version 2.0.4",
+            )
+        )
     }
 }
