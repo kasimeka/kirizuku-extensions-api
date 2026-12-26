@@ -1,0 +1,61 @@
+[workspace]
+resolver = "3"
+members = ["lua"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+readme = "../README.md"
+repository = "https://github.com/kasimeka/kirizuku-extensions-api"
+keywords = ["android", "lua", "extensions", "kirizuku"]
+categories = ["no-std::no-alloc", "os::android-apis"]
+publish = false
+
+[workspace.dependencies]
+bindgen = { version = "0.73.0", default-features = false, features = ["runtime"] }
+cmake = "0.1.58"
+jni-sys = "0.4.1"
+libc = { version = "0.2.191", default-features = false }
+
+[workspace.lints.clippy]
+complexity = { level = "deny", priority = -1 }
+correctness = { level = "deny", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
+missing_panics_doc = "allow"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "abort"
+debug = "line-tables-only"
+
+[profile.release.build-override]
+opt-level = 0
+debug = false
+
+[profile.dev]
+opt-level = 0
+debug = "line-tables-only"
+lto = false
+incremental = true
+codegen-units = 256
+panic = "abort"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.dev.build-override]
+opt-level = 1
+debug = false
