@@ -110,4 +110,15 @@ class LuaVmTest {
             assertTrue("expected RuntimeError, got $err", err is LuaResult.Err && err.error.message.contains("denied"))
         }
     }
+
+    @Test
+    fun `an argument past the memory cap fails the call and leaves the VM usable`() {
+        LuaVm(VmLimits(bytesMax = 256L * 1024L, instructionsMax = 50_000L)).use { vm ->
+            assertTrue(vm.loadChunk("size.lua", "function size(arg) return type(arg) end") is LuaResult.Ok)
+            val rows = LuaValue.Array(List(20_000) { LuaValue.map("name" to LuaValue.of("file-$it")) })
+            val result = vm.call("size", rows)
+            assertTrue("expected MemoryLimit, got $result", result is LuaResult.Err && result.error is LuaError.MemoryLimit)
+            assertEquals(LuaResult.Ok(LuaValue.Str("string")), vm.call("size", LuaValue.of("small")))
+        }
+    }
 }

@@ -175,6 +175,13 @@ sealed interface UiNode {
         val fillHeight: Boolean = false,
     ) : UiNode
 
+    /** A continuous list of which the extension holds only [window]; [items] are that window's rows. */
+    data class PagedList(
+        val id: String,
+        val window: ListWindow,
+        val items: List<UiNode>,
+    ) : UiNode
+
     data class Column(val children: List<UiNode>, val spacingDp: Int = 8) : UiNode
 
     data class Row(
@@ -211,6 +218,8 @@ sealed interface UiNode {
         val checkboxChecked: Boolean? = null,
         val enabled: Boolean = true,
         val dimmed: Boolean = false,
+        val selected: Boolean = false,
+        val maxLines: Int? = null,
         val onLongClickId: String? = null,
         val chip: UiStatusChip? = null,
         val actionId: String? = null,

@@ -6,7 +6,11 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import moe.shizuku.manager.ext.cap.CallContext
 import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.cap.CapabilityProvider
@@ -149,6 +153,130 @@ class ExtensionSessionTest {
             }
         } finally {
             observerScope.cancel()
+        }
+    }
+
+    /** Runs [entry] and [steps], then waits until [done] holds for the session. */
+    private fun runSession(
+        entry: String,
+        registry: CapabilityRegistry = CapabilityRegistry(emptyList()),
+        steps: (ExtensionSession) -> Unit,
+        done: (UiScreenState, UiNavRequest?) -> Boolean,
+    ) {
+        ExtensionSession(manifest(), prelude(), entry.trimIndent(), { null }, registry).use { session ->
+            session.start()
+            steps(session)
+            runBlocking {
+                withTimeout(5_000) { combine(session.state, session.navRequest, ::Pair).first { done(it.first, it.second) } }
+            }
+        }
+    }
+
+    private fun title(state: UiScreenState): String? = (state as? UiScreenState.Ready)?.screen?.topBar?.title
+
+    private val folders =
+        """
+        return {
+          init = function() return { depth = 0 } end,
+          update = function(state, event)
+            if event.id == "open" then state.depth = state.depth + 1 end
+            if event.id == "up" then state.depth = state.depth - 1 end
+            return state
+          end,
+          view = function(state)
+            return kiri.ui.screen({
+              top_bar = kiri.ui.top_bar({
+                title = "depth " .. state.depth,
+                back_id = state.depth > 0 and "up" or nil,
+              }),
+            })
+          end,
+        }
+        """
+
+    @Test
+    fun `back pressed right after a tap closes what the tap opened`() {
+        runSession(
+            folders,
+            steps = { session ->
+                session.dispatchClick("open")
+                session.dispatchClick("open")
+                session.dispatchBack()
+            },
+        ) { state, nav ->
+            assertEquals("the extension was left", null, nav)
+            title(state) == "depth 1"
+        }
+    }
+
+    @Test
+    fun `back leaves the extension from its first screen and from a failed one`() {
+        runSession(folders, steps = { it.dispatchBack() }) { _, nav -> nav == UiNavRequest.Leave }
+        runSession("return { init = function() error('broken') end }", steps = { it.dispatchBack() }) { state, nav ->
+            state is UiScreenState.Failed && nav == UiNavRequest.Leave
+        }
+    }
+
+    @Test
+    fun `a refused host call ends its coroutine and not the extension`() {
+        val refusing =
+            object : CapabilityProvider {
+                override val capability: Capability = Capability.PREFS
+                override val sliceName: String = "prefs"
+
+                override fun invoke(ctx: CallContext, method: String, args: LuaValue): LuaValue =
+                    throw SecurityException("permission denied")
+            }
+        val entry =
+            """
+            return {
+              init = function() return { taps = 0 } end,
+              update = function(state, event)
+                if event.id == "ask" then
+                  kiri.spawn(function() kiri.await("prefs", "get_bool", { key = "k" }) end)
+                else
+                  kiri.spawn(function()
+                    pcall(kiri.await, "prefs", "get_bool", { key = "k" })
+                    state.taps = state.taps + 1
+                    kiri.commit(state)
+                  end)
+                end
+                return state
+              end,
+              view = function(state)
+                return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = "taps " .. state.taps }) })
+              end,
+            }
+            """
+        runSession(
+            entry,
+            CapabilityRegistry(listOf(refusing)),
+            steps = { session ->
+                session.dispatchClick("ask")
+                session.dispatchClick("tap")
+            },
+        ) { state, _ ->
+            assertTrue("the extension failed: $state", state !is UiScreenState.Failed)
+            title(state) == "taps 1"
+        }
+    }
+
+    @Test
+    fun `an extension can navigate straight from update`() {
+        val entry =
+            """
+            return {
+              init = function() return {} end,
+              update = function(state)
+                kiri.open_app_detail("com.example", 10)
+                return state
+              end,
+              view = function() return kiri.ui.screen({}) end,
+            }
+            """
+        runSession(entry, steps = { it.dispatchClick("app") }) { state, nav ->
+            assertTrue("the extension failed: $state", state !is UiScreenState.Failed)
+            nav == UiNavRequest.OpenAppDetail("com.example", 10)
         }
     }
 }

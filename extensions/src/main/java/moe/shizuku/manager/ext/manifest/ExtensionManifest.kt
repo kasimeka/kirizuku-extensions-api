@@ -35,7 +35,8 @@ data class ExtensionManifest(
     val defaultInstalled: Boolean = true,
 ) {
     companion object {
-        const val CURRENT_API_VERSION: Int = 1
+        /** 2 added `ui.paged_list`; a manifest asks for the lowest version that has what it uses. */
+        const val CURRENT_API_VERSION: Int = 2
         const val DEFAULT_ENTRY: String = "init.lua"
         const val DEFAULT_ICON: String = "outlined.extension"
     }

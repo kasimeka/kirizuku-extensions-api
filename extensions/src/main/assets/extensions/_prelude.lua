@@ -282,6 +282,19 @@ local ui = {
   list = function(props)
     return make_node("list", props)
   end,
+  paged_list = function(props)
+    require_id("paged_list", props)
+    if type(props.items) ~= "table" then
+      error("ui.paged_list requires an 'items' table", 2)
+    end
+    if math.type(props.total) ~= "integer" or math.type(props.offset) ~= "integer" or props.offset < 0 then
+      error("ui.paged_list requires integer 'total' and 'offset'", 2)
+    end
+    if props.offset + #props.items > props.total then
+      error("ui.paged_list has more rows than its 'total'", 2)
+    end
+    return make_node("paged_list", props)
+  end,
   column = function(props)
     return make_node("column", props)
   end,
@@ -483,6 +496,12 @@ local function pump(co, ...)
   return nil
 end
 
+-- Lua 5.4 names the main coroutine too, and only a spawned one can wait.
+local function in_spawned()
+  local _, is_main = coroutine.running()
+  return not is_main
+end
+
 local queued_jobs = {}
 
 local function enqueue_job(job)
@@ -503,8 +522,7 @@ function kiri.spawn(fn)
 end
 
 function kiri.await(slice, method, args)
-  local co = coroutine.running()
-  if co == nil then
+  if not in_spawned() then
     return host_call(slice, method, args)
   end
   local ok, value = coroutine.yield({
@@ -544,12 +562,23 @@ function kiri.i18n_plural(key, count, ...)
   return kiri.call("core", "i18n_plural", { key = key, count = count, args = { ... } })
 end
 
+-- Only the session can navigate, so a call from `update` gets a coroutine of its own.
+local function navigate(method, args)
+  if in_spawned() then
+    return kiri.await("core", method, args)
+  end
+  kiri.spawn(function()
+    kiri.await("core", method, args)
+  end)
+  return true
+end
+
 function kiri.open_app_detail(package_name, user_id)
-  return kiri.await("core", "open_app_detail", { package_name = package_name, user_id = user_id or 0 })
+  return navigate("open_app_detail", { package_name = package_name, user_id = user_id or 0 })
 end
 
 function kiri.open_extension(id)
-  return kiri.await("core", "open_extension", { id = id })
+  return navigate("open_extension", { id = id })
 end
 
 function kiri.shizuku_status()
@@ -640,7 +669,15 @@ function kiri._resume(payload)
   local co = pending_jobs[job_id]
   pending_jobs[job_id] = nil
   if co ~= nil then
-    enqueue_job(pump(co, payload.ok == true, payload.value))
+    local pumped, job = pcall(pump, co, payload.ok == true, payload.value)
+    if pumped then
+      enqueue_job(job)
+    elseif payload.ok == true then
+      error(job, 0)
+    else
+      -- A refused host call that nobody caught ends its own coroutine, not the extension.
+      pcall(kiri.toast, tostring(payload.value))
+    end
   end
   local view = nil
   if state_dirty and current_ext ~= nil and current_ext.view then

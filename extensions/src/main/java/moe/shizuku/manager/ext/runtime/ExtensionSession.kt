@@ -19,8 +19,11 @@ import moe.shizuku.manager.ext.cap.ExtensionGrant
 import moe.shizuku.manager.ext.cap.ExtensionPermissions
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ExtensionManifest
+import moe.shizuku.manager.ext.ui.BackStep
 import moe.shizuku.manager.ext.ui.UiNodeParser
 import moe.shizuku.manager.ext.ui.UiScreenNode
+import moe.shizuku.manager.ext.ui.WindowRequest
+import moe.shizuku.manager.ext.ui.backStep
 import moe.shizuku.manager.ext.vm.LuaError
 import moe.shizuku.manager.ext.vm.LuaResult
 import moe.shizuku.manager.ext.vm.LuaValue
@@ -58,6 +61,9 @@ sealed interface UiNavRequest {
     data class OpenAppDetail(val packageName: String, val userId: Int) : UiNavRequest
 
     data class OpenExtension(val extensionId: String) : UiNavRequest
+
+    /** Back was pressed on a screen with nothing left to close. */
+    data object Leave : UiNavRequest
 }
 
 /**
@@ -85,6 +91,9 @@ class ExtensionSession(
 
     private var vm: LuaVm? = null
     @Volatile private var closed = false
+
+    val isClosed: Boolean
+        get() = closed
 
     private val _state = MutableStateFlow<UiScreenState>(UiScreenState.Loading)
     val state: StateFlow<UiScreenState> = _state.asStateFlow()
@@ -143,10 +152,27 @@ class ExtensionSession(
 
     fun dispatch(event: LuaValue) {
         if (closed) return
+        scope.launch { deliver(event) }
+    }
+
+    private fun deliver(event: LuaValue) {
+        val instance = vm ?: return
+        handleStepResult(instance.call("kiri._dispatch", event, handleHostCall))
+    }
+
+    /** One Back press, decided in turn after the events before it, so on the screen they led to. */
+    fun dispatchBack() {
+        if (closed) {
+            _navRequest.value = UiNavRequest.Leave
+            return
+        }
         scope.launch {
-            val instance = vm ?: return@launch
-            val result = instance.call("kiri._dispatch", event, handleHostCall)
-            handleStepResult(result)
+            val step = (_state.value as? UiScreenState.Ready)?.screen?.backStep() ?: BackStep.Leave
+            when (step) {
+                is BackStep.Send -> deliver(step.event)
+                BackStep.Stay -> Unit
+                BackStep.Leave -> _navRequest.value = UiNavRequest.Leave
+            }
         }
     }
 
@@ -156,6 +182,17 @@ class ExtensionSession(
 
     fun dispatchChange(id: String, value: LuaValue) {
         dispatch(LuaValue.map("type" to LuaValue.of("change"), "id" to LuaValue.of(id), "value" to value))
+    }
+
+    fun dispatchWindow(id: String, request: WindowRequest) {
+        dispatch(
+            LuaValue.map(
+                "type" to LuaValue.of("window"),
+                "id" to LuaValue.of(id),
+                "offset" to LuaValue.of(request.offset),
+                "limit" to LuaValue.of(request.limit),
+            )
+        )
     }
 
     fun dispatchResume() {

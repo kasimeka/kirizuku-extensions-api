@@ -70,6 +70,18 @@ class ManifestLoaderTest {
     }
 
     @Test
+    fun `accepts every api version up to the current one`() {
+        for (api in 1..ExtensionManifest.CURRENT_API_VERSION) {
+            val result = ManifestLoader.load("""return { id = "ok", name = "X", version = "1", api = $api }""")
+            assertTrue("api $api: $result", result is ManifestResult.Ok)
+        }
+        val newer = ExtensionManifest.CURRENT_API_VERSION + 1
+        assertTrue(
+            ManifestLoader.load("""return { id = "ok", name = "X", version = "1", api = $newer }""") is ManifestResult.Err
+        )
+    }
+
+    @Test
     fun `manifest VM blocks host calls`() {
         val result =
             ManifestLoader.load(

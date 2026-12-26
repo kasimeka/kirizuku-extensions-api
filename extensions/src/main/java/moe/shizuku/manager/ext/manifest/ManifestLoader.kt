@@ -68,8 +68,8 @@ object ManifestLoader {
         }
 
         val api = map["api"].asIntOrNull() ?: return ManifestResult.Err("manifest.api is required")
-        if (api != ExtensionManifest.CURRENT_API_VERSION) {
-            return ManifestResult.Err("unsupported manifest.api: $api (expected ${ExtensionManifest.CURRENT_API_VERSION})")
+        if (api !in 1..ExtensionManifest.CURRENT_API_VERSION) {
+            return ManifestResult.Err("unsupported manifest.api: $api (this app has 1..${ExtensionManifest.CURRENT_API_VERSION})")
         }
 
         val description = map["description"].asStrOrNull()?.trim().orEmpty().take(DESC_LEN_MAX)

@@ -695,6 +695,19 @@ kiri_status_t kiri_vm_load_chunk(
     return KIRI_OK;
 }
 
+/* Calls the function at 1 with the argument that the decoder at 2 holds. It runs under the caller's lua_pcall because
+ * decoding allocates: past the memory cap Lua raises, and an unprotected raise aborts the process. */
+static int l_call_with_tlv(lua_State *L) {
+    tlv_dec_state_t *dec = (tlv_dec_state_t *)lua_touserdata(L, 2);
+    lua_settop(L, 1);
+    if (dec->len > 0 && (!tlv_decode_value(L, dec, 0) || dec->pos != dec->len)) {
+        dec->pos = 0;
+        return luaL_error(L, "invalid argument TLV");
+    }
+    lua_call(L, lua_gettop(L) - 1, 1);
+    return 1;
+}
+
 kiri_status_t kiri_vm_call(
     kiri_vm_t *vm,
     const char *fn_name,
@@ -735,21 +748,14 @@ kiri_status_t kiri_vm_call(
         return KIRI_ERR_RUNTIME;
     }
 
-    int nargs = 0;
-    if (args_tlv != NULL && args_len > 0) {
-        tlv_dec_state_t dec = { args_tlv, args_len, 0, 0 };
-        if (!tlv_decode_value(L, &dec, 0) || dec.pos != dec.len) {
-            lua_settop(L, top);
-            set_err_cstr(out_err, "invalid argument TLV");
-            return KIRI_ERR_CODEC;
-        }
-        nargs = 1;
-    }
-
+    tlv_dec_state_t dec = { args_tlv, args_len, 0, 0 };
     arm_hook(vm);
     vm->host_cb = host_cb;
     vm->host_ctx = host_ctx;
-    int rc = lua_pcall(L, nargs, 1, 0);
+    lua_pushcfunction(L, l_call_with_tlv);
+    lua_insert(L, -2);
+    lua_pushlightuserdata(L, &dec);
+    int rc = lua_pcall(L, 2, 1, 0);
     vm->host_cb = NULL;
     vm->host_ctx = NULL;
     lua_sethook(L, NULL, 0, 0);
@@ -759,7 +765,7 @@ kiri_status_t kiri_vm_call(
         const char *emsg = lua_tolstring(L, -1, &elen);
         set_err(out_err, emsg ? emsg : "runtime error", emsg ? elen : 13);
         lua_settop(L, top);
-        return status_from_lua(vm, rc);
+        return dec.pos != dec.len && rc != LUA_ERRMEM ? KIRI_ERR_CODEC : status_from_lua(vm, rc);
     }
 
     if (out_tlv != NULL) {

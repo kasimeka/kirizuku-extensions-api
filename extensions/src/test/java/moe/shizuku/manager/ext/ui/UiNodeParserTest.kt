@@ -229,4 +229,21 @@ class UiNodeParserTest {
         assertEquals(true, screen.drawer?.open)
         assertEquals("Internal storage", screen.drawer?.sections?.single()?.items?.single()?.label)
     }
+
+    @Test
+    fun `a paged list keeps its window inside the list and bounds its rows`() {
+        val rows = List(ListWindow.ROWS_MAX + 20) { LuaValue.map("type" to LuaValue.of("list_item"), "headline" to LuaValue.of("r$it")) }
+        val node =
+            UiNodeParser.parseNode(
+                LuaValue.map(
+                    "type" to LuaValue.of("paged_list"),
+                    "id" to LuaValue.of("files"),
+                    "total" to LuaValue.of(9_000),
+                    "offset" to LuaValue.of(500),
+                    "items" to LuaValue.Array(rows),
+                )
+            )
+        assertEquals(ListWindow(total = 9_000, offset = 500, loaded = ListWindow.ROWS_MAX), (node as UiNode.PagedList).window)
+        assertEquals(ListWindow.ROWS_MAX, node.items.size)
+    }
 }

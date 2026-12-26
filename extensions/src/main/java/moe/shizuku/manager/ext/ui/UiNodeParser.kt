@@ -20,6 +20,7 @@ object UiNodeParser {
     private const val FAB_ITEMS_MAX = 12
     private const val DRAWER_SECTIONS_MAX = 16
     private const val DRAWER_ITEMS_MAX = 128
+    private const val TEXT_LINES_MAX = 200
 
     fun parseScreen(root: LuaValue): UiScreenNode {
         val map = root.asMapOrNull() ?: return UiScreenNode(null, null, null, null, null, UiNode.ErrorCard("screen must be a table"), null, null)
@@ -234,6 +235,15 @@ object UiNodeParser {
     private fun parseChildren(raw: LuaValue?, counter: Counter, depth: Int): List<UiNode> =
         raw.asArrayOrNull().orEmpty().mapNotNull { parseNode(it, counter, depth + 1) }
 
+    private fun parsePagedList(m: Map<String, LuaValue>, counter: Counter, depth: Int): UiNode {
+        val id = m["id"].asStrOrNull() ?: return UiNode.Note("paged_list needs an id", error = true)
+        val items =
+            m["items"].asArrayOrNull().orEmpty().take(ListWindow.ROWS_MAX).map { parseNode(it, counter, depth + 1) }
+        val offset = (m["offset"].asIntOrNull() ?: 0).coerceAtLeast(0)
+        val total = (m["total"].asIntOrNull() ?: 0).coerceAtLeast(offset + items.size)
+        return UiNode.PagedList(id = id, window = ListWindow(total = total, offset = offset, loaded = items.size), items = items)
+    }
+
     fun parseNode(raw: LuaValue, counter: Counter = Counter(), depth: Int = 0): UiNode {
         if (depth > DEPTH_MAX || !counter.take()) return UiNode.Note("UI tree limit exceeded", error = true)
         val m = raw.asMapOrNull() ?: return UiNode.Note("UI node must be a table", error = true)
@@ -247,6 +257,7 @@ object UiNodeParser {
                     onRefreshId = m["on_refresh_id"].asStrOrNull(),
                     fillHeight = m["fill_height"].asBoolOrNull() == true,
                 )
+            "paged_list" -> parsePagedList(m, counter, depth)
             "column" -> UiNode.Column(parseChildren(m["children"], counter, depth), m["spacing_dp"].asIntOrNull() ?: 8)
             "row" ->
                 UiNode.Row(
@@ -281,6 +292,8 @@ object UiNodeParser {
                     checkboxChecked = m["checkbox_checked"].asBoolOrNull(),
                     enabled = m["enabled"].asBoolOrNull() ?: true,
                     dimmed = m["dimmed"].asBoolOrNull() == true,
+                    selected = m["selected"].asBoolOrNull() == true,
+                    maxLines = m["max_lines"].asIntOrNull()?.coerceIn(1, TEXT_LINES_MAX),
                     onLongClickId = m["on_long_click_id"].asStrOrNull(),
                     chip = m["chip"]?.let(::parseChip),
                     actionId = m["action_id"].asStrOrNull(),
@@ -327,7 +340,7 @@ object UiNodeParser {
                     scrollable = m["scrollable"].asBoolOrNull() == true,
                     style = UiTextStyle.fromId(m["style"].asStrOrNull()),
                     muted = m["muted"].asBoolOrNull() == true,
-                    maxLines = m["max_lines"].asIntOrNull()?.coerceIn(1, 200),
+                    maxLines = m["max_lines"].asIntOrNull()?.coerceIn(1, TEXT_LINES_MAX),
                 )
             "icon_action" ->
                 UiNode.IconAction(
