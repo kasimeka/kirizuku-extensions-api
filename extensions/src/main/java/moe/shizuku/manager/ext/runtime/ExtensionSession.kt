@@ -367,11 +367,7 @@ class ExtensionSession(
         scope.cancelScope()
         logger.log(ExtensionLogEvent.UNLOADED, manifest.id.value)
         vmExecutor.execute {
-            try {
-                vm?.close()
-            } catch (_: Throwable) {
-                // Closing a shutting-down VM is best-effort.
-            }
+            runCatching { vm?.close() }.getOrNull()
             vm = null
             vmExecutor.shutdown()
         }

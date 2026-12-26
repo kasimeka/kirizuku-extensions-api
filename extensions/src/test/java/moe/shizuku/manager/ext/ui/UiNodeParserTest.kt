@@ -104,7 +104,7 @@ class UiNodeParserTest {
                 )
             ) as UiNode.TextBlock
         assertEquals("85%", styledText.text)
-        assertEquals("display_small", styledText.style)
+        assertEquals(UiTextStyle.DISPLAY_SMALL, styledText.style)
         assertEquals(true, styledText.muted)
         assertEquals(2, styledText.maxLines)
 
@@ -129,6 +129,31 @@ class UiNodeParserTest {
                 )
             ) as UiNode.SegmentedCard
         assertEquals(CardTone.ERROR, card.tone)
+
+        val dropdown =
+            UiNodeParser.parseNode(
+                LuaValue.map(
+                    "type" to LuaValue.of("dropdown"),
+                    "id" to LuaValue.of("opt_dexopt"),
+                    "label" to LuaValue.of("Dexopt"),
+                    "selected" to LuaValue.of("speed"),
+                    "supporting" to LuaValue.of("Compiler filter"),
+                    "enabled" to LuaValue.Bool(true),
+                    "options" to
+                        LuaValue.Array(
+                            listOf(
+                                LuaValue.map("value" to LuaValue.of("speed"), "label" to LuaValue.of("Speed")),
+                                LuaValue.map("value" to LuaValue.of("verify"), "label" to LuaValue.of("Verify")),
+                            )
+                        ),
+                )
+            ) as UiNode.Dropdown
+        assertEquals("opt_dexopt", dropdown.id)
+        assertEquals("Dexopt", dropdown.label)
+        assertEquals("speed", dropdown.selected)
+        assertEquals("Compiler filter", dropdown.supporting)
+        assertTrue(dropdown.enabled)
+        assertEquals(2, dropdown.options.size)
 
         val row =
             UiNodeParser.parseNode(

@@ -218,7 +218,7 @@ sealed interface UiNode {
         val text: String,
         val monospace: Boolean = false,
         val scrollable: Boolean = false,
-        val style: String? = null,
+        val style: UiTextStyle = UiTextStyle.BODY_MEDIUM,
         val muted: Boolean = false,
         val maxLines: Int? = null,
     ) : UiNode
@@ -257,6 +257,15 @@ sealed interface UiNode {
         val id: String,
         val options: List<UiChoiceOption>,
         val selected: String,
+    ) : UiNode
+
+    data class Dropdown(
+        val id: String,
+        val label: String? = null,
+        val selected: String,
+        val options: List<UiChoiceOption>,
+        val supporting: String? = null,
+        val enabled: Boolean = true,
     ) : UiNode
 
     data class FilterChip(
@@ -328,9 +337,7 @@ sealed interface UiNode {
     ) : UiNode
 
     data class ColorSurface(
-        val id: String? = null,
-        val value: String? = null,
-        val selected: Boolean = false,
+        val action: SurfaceAction = SurfaceAction.Static,
         val colorArgb: Int? = null,
         val contentColorArgb: Int? = null,
         val borderColorArgb: Int? = null,
@@ -367,6 +374,39 @@ sealed interface UiNode {
         val showJumpToBottom: Boolean = false,
         val jumpToBottomLabel: String? = null,
     ) : UiNode
+}
+
+enum class UiTextStyle {
+    DISPLAY_SMALL,
+    HEADLINE_MEDIUM,
+    TITLE_MEDIUM,
+    TITLE_SMALL,
+    BODY_MEDIUM,
+    BODY_SMALL,
+    LABEL_MEDIUM,
+    LABEL_SMALL;
+
+    companion object {
+        fun fromId(raw: String?): UiTextStyle =
+            when (raw) {
+                "display_small" -> DISPLAY_SMALL
+                "headline_medium" -> HEADLINE_MEDIUM
+                "title_medium" -> TITLE_MEDIUM
+                "title_small" -> TITLE_SMALL
+                "body_small" -> BODY_SMALL
+                "label_medium" -> LABEL_MEDIUM
+                "label_small" -> LABEL_SMALL
+                else -> BODY_MEDIUM
+            }
+    }
+}
+
+sealed interface SurfaceAction {
+    data object Static : SurfaceAction
+
+    data class Clickable(val id: String) : SurfaceAction
+
+    data class Selectable(val id: String, val value: String, val selected: Boolean) : SurfaceAction
 }
 
 enum class LogLineTone {

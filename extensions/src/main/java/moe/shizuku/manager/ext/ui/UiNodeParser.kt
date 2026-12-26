@@ -41,6 +41,13 @@ object UiNodeParser {
         }
     }
 
+    private fun parseOptions(raw: LuaValue?): List<UiChoiceOption> =
+        raw.asArrayOrNull().orEmpty().mapNotNull { entry ->
+            val om = entry.asMapOrNull() ?: return@mapNotNull null
+            val value = om["value"].asStrOrNull() ?: return@mapNotNull null
+            UiChoiceOption(value, om["label"].asStrOrNull() ?: value)
+        }
+
     private fun parseActions(raw: LuaValue?): List<UiAction> =
         raw.asArrayOrNull().orEmpty().mapNotNull { item ->
             val m = item.asMapOrNull() ?: return@mapNotNull null
@@ -259,7 +266,7 @@ object UiNodeParser {
                     text = m["text"].asStrOrNull().orEmpty(),
                     monospace = m["monospace"].asBoolOrNull() == true,
                     scrollable = m["scrollable"].asBoolOrNull() == true,
-                    style = m["style"].asStrOrNull(),
+                    style = UiTextStyle.fromId(m["style"].asStrOrNull()),
                     muted = m["muted"].asBoolOrNull() == true,
                     maxLines = m["max_lines"].asIntOrNull()?.coerceIn(1, 200),
                 )
@@ -296,13 +303,17 @@ object UiNodeParser {
             "segmented_choice" ->
                 UiNode.SegmentedChoice(
                     id = m["id"].asStrOrNull().orEmpty(),
-                    options =
-                        m["options"].asArrayOrNull().orEmpty().mapNotNull { entry ->
-                            val om = entry.asMapOrNull() ?: return@mapNotNull null
-                            val value = om["value"].asStrOrNull() ?: return@mapNotNull null
-                            UiChoiceOption(value, om["label"].asStrOrNull() ?: value)
-                        },
+                    options = parseOptions(m["options"]),
                     selected = m["selected"].asStrOrNull().orEmpty(),
+                )
+            "dropdown" ->
+                UiNode.Dropdown(
+                    id = m["id"].asStrOrNull().orEmpty(),
+                    label = m["label"].asStrOrNull(),
+                    selected = m["selected"].asStrOrNull().orEmpty(),
+                    options = parseOptions(m["options"]),
+                    supporting = m["supporting"].asStrOrNull(),
+                    enabled = m["enabled"].asBoolOrNull() ?: true,
                 )
             "filter_chip" ->
                 UiNode.FilterChip(
@@ -373,10 +384,17 @@ object UiNodeParser {
             }
             "surface" -> {
                 val child = m["child"]?.let { parseNode(it, counter, depth + 1) } ?: UiNode.Empty("")
+                val id = m["id"].asStrOrNull()
+                val value = m["value"].asStrOrNull()
+                val action =
+                    when {
+                        id != null && value != null ->
+                            SurfaceAction.Selectable(id, value, m["selected"].asBoolOrNull() == true)
+                        id != null -> SurfaceAction.Clickable(id)
+                        else -> SurfaceAction.Static
+                    }
                 UiNode.ColorSurface(
-                    id = m["id"].asStrOrNull(),
-                    value = m["value"].asStrOrNull(),
-                    selected = m["selected"].asBoolOrNull() == true,
+                    action = action,
                     colorArgb = m["color_argb"].asIntOrNull(),
                     contentColorArgb = m["content_color_argb"].asIntOrNull(),
                     borderColorArgb = m["border_color_argb"].asIntOrNull(),

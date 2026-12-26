@@ -48,6 +48,8 @@ android {
 kotlin {
     compilerOptions {
         allWarningsAsErrors.set(true)
+        progressiveMode.set(true)
+        freeCompilerArgs.add("-Xcontext-sensitive-resolution")
     }
 }
 

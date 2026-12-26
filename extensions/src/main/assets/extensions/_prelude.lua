@@ -79,6 +79,9 @@ local ui = {
   segmented_choice = function(props)
     return make_node("segmented_choice", props)
   end,
+  dropdown = function(props)
+    return make_node("dropdown", props)
+  end,
   filter_chip = function(props)
     return make_node("filter_chip", props)
   end,
