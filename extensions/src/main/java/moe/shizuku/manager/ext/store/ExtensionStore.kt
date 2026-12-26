@@ -154,13 +154,19 @@ class ExtensionStore(
     }
 
     /**
-     * Merges user-installed extensions over built-in APK assets by [ExtensionId] so downloaded updates from
-     * `kasimeka/kirizuku-extensions` override the bundled copy seamlessly.
+     * Merges built-in APK assets and user-installed extensions by [ExtensionId] so the newest version always wins
+     * (whether bundled in the APK or downloaded from GitHub).
      */
     fun listEffective(): List<InstalledExtension> {
         val merged = LinkedHashMap<String, InstalledExtension>()
         listBuiltIn().forEach { merged[it.manifest.id.value] = it }
-        listUser().forEach { merged[it.manifest.id.value] = it }
+        listUser().forEach { user ->
+            val key = user.manifest.id.value
+            val existing = merged[key]
+            if (existing == null || isNewerVersion(user.manifest.version, existing.manifest.version)) {
+                merged[key] = user
+            }
+        }
         return merged.values.sortedBy { it.manifest.name.lowercase() }
     }
 
@@ -386,6 +392,26 @@ class ExtensionStore(
         private const val FILE_BYTES_MAX = 1024 * 1024
         private const val ENTRIES_MAX = 256
         private const val STREAM_BUFFER_BYTES = 8 * 1024
+
+        /** Returns `true` when [candidate] is strictly newer than [current] by numeric dot-separated components. */
+        fun isNewerVersion(candidate: String, current: String): Boolean {
+            val candParts = parseVersionParts(candidate)
+            val currParts = parseVersionParts(current)
+            if (candParts.isEmpty()) return false
+            val len = maxOf(candParts.size, currParts.size)
+            for (i in 0 until len) {
+                val a = candParts.getOrElse(i) { 0 }
+                val b = currParts.getOrElse(i) { 0 }
+                if (a != b) return a > b
+            }
+            return false
+        }
+
+        private fun parseVersionParts(raw: String): List<Int> {
+            val cleaned = raw.trim().removePrefix("v").removePrefix("V").substringBefore('-').substringBefore('+')
+            if (cleaned.isEmpty()) return emptyList()
+            return cleaned.split('.').mapNotNull { it.toIntOrNull() }
+        }
 
         /** Reads up to [maxBytes] from [input], returning `null` immediately if the stream exceeds the cap. */
         fun readBounded(input: InputStream, maxBytes: Int): ByteArray? {
