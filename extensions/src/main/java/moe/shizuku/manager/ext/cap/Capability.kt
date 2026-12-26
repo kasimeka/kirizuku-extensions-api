@@ -76,6 +76,10 @@ data class Capability(
             )
         val FILES =
             register(Capability("files", RiskLevel.HIGH, "Privileged files", "Read, write, and manage files as shell"))
+        val FILES_READ =
+            register(Capability("files.read", RiskLevel.STANDARD, "Read files", "Browse directories, inspect metadata, and read files"))
+        val FILES_WRITE =
+            register(Capability("files.write", RiskLevel.HIGH, "Write files", "Create, rename, edit, move, copy, archive, and delete files"))
         val INSTALLER =
             register(Capability("installer", RiskLevel.HIGH, "Package installer", "Inspect and install APK/split bundles"))
         val MERGESPLITS =

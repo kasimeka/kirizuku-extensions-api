@@ -6,10 +6,50 @@ data class UiScreenNode(
     val selectionTopBar: UiSelectionTopBar?,
     val tabs: UiTabs?,
     val filterBar: UiFilterBar? = null,
+    val breadcrumbs: UiBreadcrumbs? = null,
     val body: UiNode?,
     val dialog: UiDialog?,
     val sheet: UiSheet?,
+    val fabMenu: UiFabMenu? = null,
+    val drawer: UiDrawer? = null,
     val dimmed: Boolean = false,
+)
+
+data class UiBreadcrumbItem(
+    val id: String,
+    val label: String,
+)
+
+data class UiBreadcrumbs(
+    val items: List<UiBreadcrumbItem>,
+)
+
+data class UiFabMenu(
+    val id: String,
+    val label: String,
+    val icon: String = "outlined.add",
+    val expanded: Boolean = false,
+    val items: List<UiAction> = emptyList(),
+)
+
+data class UiDrawerItem(
+    val id: String,
+    val label: String,
+    val icon: String? = null,
+    val selected: Boolean = false,
+    val badge: String? = null,
+)
+
+data class UiDrawerSection(
+    val title: String? = null,
+    val items: List<UiDrawerItem> = emptyList(),
+)
+
+data class UiDrawer(
+    val id: String,
+    val open: Boolean = false,
+    val title: String? = null,
+    val sections: List<UiDrawerSection> = emptyList(),
 )
 
 data class UiAction(

@@ -440,6 +440,23 @@ local ui = {
   bottom_sheet = function(props)
     return make_node("bottom_sheet", props)
   end,
+  breadcrumbs = function(props)
+    if type(props) ~= "table" or type(props.items) ~= "table" then
+      error("ui.breadcrumbs requires an 'items' table", 2)
+    end
+    return make_node("breadcrumbs", props)
+  end,
+  fab_menu = function(props)
+    require_id("fab_menu", props)
+    return make_node("fab_menu", props)
+  end,
+  drawer = function(props)
+    require_id("drawer", props)
+    if type(props.sections) ~= "table" then
+      error("ui.drawer requires a 'sections' table", 2)
+    end
+    return make_node("drawer", props)
+  end,
 }
 
 kiri.ui = ui

@@ -15,6 +15,8 @@
 ---| "accessibility"
 ---| "activities"
 ---| "files"
+---| "files.read"
+---| "files.write"
 ---| "installer"
 ---| "mergesplits"
 ---| "wifi"
@@ -409,6 +411,18 @@ function ui.cancel_dialog(props) end
 ---@param props table
 ---@return KiriUiNode
 function ui.bottom_sheet(props) end
+
+---@param props { items: { id: string, label: string }[] }
+---@return KiriUiNode
+function ui.breadcrumbs(props) end
+
+---@param props { id: string, label: string, icon?: string, expanded?: boolean, items?: { id: string, label: string, icon?: string, enabled?: boolean }[] }
+---@return KiriUiNode
+function ui.fab_menu(props) end
+
+---@param props { id: string, open?: boolean, title?: string, sections: { title?: string, items: { id: string, label: string, icon?: string, selected?: boolean, badge?: string }[] }[] }
+---@return KiriUiNode
+function ui.drawer(props) end
 
 ---@class KiriGlobal
 ---@field ui KiriUiNamespace

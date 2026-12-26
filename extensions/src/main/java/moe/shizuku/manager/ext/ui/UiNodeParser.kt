@@ -16,19 +16,78 @@ object UiNodeParser {
     private const val GRID_CHILDREN_MAX = 32
     private const val STRIP_SWATCHES_MAX = 12
     private const val LOG_LINES_MAX = 3_000
+    private const val BREADCRUMBS_MAX = 64
+    private const val FAB_ITEMS_MAX = 12
+    private const val DRAWER_SECTIONS_MAX = 16
+    private const val DRAWER_ITEMS_MAX = 128
 
     fun parseScreen(root: LuaValue): UiScreenNode {
-        val map = root.asMapOrNull() ?: return UiScreenNode(null, null, null, null, UiNode.ErrorCard("screen must be a table"), null, null)
+        val map = root.asMapOrNull() ?: return UiScreenNode(null, null, null, null, null, UiNode.ErrorCard("screen must be a table"), null, null)
         val counter = Counter()
         return UiScreenNode(
             topBar = map["top_bar"]?.let { parseTopBar(it) },
             selectionTopBar = map["selection_top_bar"]?.let { parseSelectionTopBar(it) },
             tabs = map["tabs"]?.let { parseTabs(it, counter, 1) },
             filterBar = map["filter_bar"]?.let { parseFilterBar(it) },
+            breadcrumbs = map["breadcrumbs"]?.let { parseBreadcrumbs(it) },
             body = map["body"]?.let { parseNode(it, counter, 1) },
             dialog = map["dialog"]?.let { parseDialog(it, counter, 1) },
             sheet = map["sheet"]?.let { parseSheet(it, counter, 1) },
+            fabMenu = map["fab_menu"]?.let { parseFabMenu(it) },
+            drawer = map["drawer"]?.let { parseDrawer(it) },
             dimmed = map["dimmed"].asBoolOrNull() == true,
+        )
+    }
+
+    private fun parseBreadcrumbs(raw: LuaValue): UiBreadcrumbs? {
+        val m = raw.asMapOrNull() ?: return null
+        val items =
+            m["items"].asArrayOrNull().orEmpty().take(BREADCRUMBS_MAX).mapNotNull { entry ->
+                val im = entry.asMapOrNull() ?: return@mapNotNull null
+                val id = im["id"].asStrOrNull() ?: return@mapNotNull null
+                val label = im["label"].asStrOrNull().orEmpty()
+                UiBreadcrumbItem(id = id, label = label)
+            }
+        return UiBreadcrumbs(items = items)
+    }
+
+    private fun parseFabMenu(raw: LuaValue): UiFabMenu? {
+        val m = raw.asMapOrNull() ?: return null
+        val id = m["id"].asStrOrNull() ?: return null
+        return UiFabMenu(
+            id = id,
+            label = m["label"].asStrOrNull().orEmpty(),
+            icon = m["icon"].asStrOrNull() ?: "outlined.add",
+            expanded = m["expanded"].asBoolOrNull() == true,
+            items = parseActions(m["items"]).take(FAB_ITEMS_MAX),
+        )
+    }
+
+    private fun parseDrawer(raw: LuaValue): UiDrawer? {
+        val m = raw.asMapOrNull() ?: return null
+        val id = m["id"].asStrOrNull() ?: return null
+        val sections =
+            m["sections"].asArrayOrNull().orEmpty().take(DRAWER_SECTIONS_MAX).mapNotNull { sec ->
+                val sm = sec.asMapOrNull() ?: return@mapNotNull null
+                val items =
+                    sm["items"].asArrayOrNull().orEmpty().take(DRAWER_ITEMS_MAX).mapNotNull { item ->
+                        val im = item.asMapOrNull() ?: return@mapNotNull null
+                        val itemId = im["id"].asStrOrNull() ?: return@mapNotNull null
+                        UiDrawerItem(
+                            id = itemId,
+                            label = im["label"].asStrOrNull().orEmpty(),
+                            icon = im["icon"].asStrOrNull(),
+                            selected = im["selected"].asBoolOrNull() == true,
+                            badge = im["badge"].asStrOrNull(),
+                        )
+                    }
+                UiDrawerSection(title = sm["title"].asStrOrNull(), items = items)
+            }
+        return UiDrawer(
+            id = id,
+            open = m["open"].asBoolOrNull() == true,
+            title = m["title"].asStrOrNull(),
+            sections = sections,
         )
     }
 

@@ -176,4 +176,57 @@ class UiNodeParserTest {
         assertTrue(row.trailingChevron)
         assertEquals("restart:com.example", row.actionId)
     }
+
+    @Test
+    fun `parses breadcrumbs fab_menu and drawer on screen`() {
+        val screen =
+            UiNodeParser.parseScreen(
+                LuaValue.map(
+                    "breadcrumbs" to
+                        LuaValue.map(
+                            "items" to
+                                LuaValue.array(
+                                    LuaValue.map("id" to LuaValue.of("crumb:0"), "label" to LuaValue.of("Internal")),
+                                    LuaValue.map("id" to LuaValue.of("crumb:1"), "label" to LuaValue.of("Download")),
+                                )
+                        ),
+                    "fab_menu" to
+                        LuaValue.map(
+                            "id" to LuaValue.of("fab"),
+                            "label" to LuaValue.of("New"),
+                            "expanded" to LuaValue.Bool(true),
+                            "items" to
+                                LuaValue.array(
+                                    LuaValue.map("id" to LuaValue.of("mkdir"), "label" to LuaValue.of("New folder")),
+                                )
+                        ),
+                    "drawer" to
+                        LuaValue.map(
+                            "id" to LuaValue.of("nav"),
+                            "open" to LuaValue.Bool(true),
+                            "title" to LuaValue.of("Files"),
+                            "sections" to
+                                LuaValue.array(
+                                    LuaValue.map(
+                                        "title" to LuaValue.of("Storages"),
+                                        "items" to
+                                            LuaValue.array(
+                                                LuaValue.map(
+                                                    "id" to LuaValue.of("go:/sdcard"),
+                                                    "label" to LuaValue.of("Internal storage"),
+                                                    "selected" to LuaValue.Bool(true),
+                                                )
+                                            ),
+                                    )
+                                ),
+                        ),
+                )
+            )
+        assertEquals(2, screen.breadcrumbs?.items?.size)
+        assertEquals("Download", screen.breadcrumbs?.items?.last()?.label)
+        assertEquals(true, screen.fabMenu?.expanded)
+        assertEquals("mkdir", screen.fabMenu?.items?.single()?.id)
+        assertEquals(true, screen.drawer?.open)
+        assertEquals("Internal storage", screen.drawer?.sections?.single()?.items?.single()?.label)
+    }
 }
