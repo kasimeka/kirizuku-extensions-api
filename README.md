@@ -37,10 +37,48 @@ return {
 
 Set `has_ui = false` with `hooks.on_server_start = true` for headless server-start modules (replacing ADB module boot scripts).
 
-Typecheck and lint against `docs/lua-api/kiri.lua`:
+Typecheck and lint against `types/kiri.lua`:
 
 ```sh
 stylua --check .
 selene .
 lua-language-server --check . --checklevel=Warning
 ```
+
+## Testing
+
+### Runtime & Boundary Tests (This Repo)
+
+```sh
+sh gradlew :extensions:testDebugUnitTest :extensions:lintDebug
+```
+
+### Testing Lua Extensions
+
+Extensions can be unit- and lifecycle-tested directly inside the real `LuaVm` and `_prelude.lua` (without an Android device) by adding a `test.lua` file next to `init.lua`. `test.lua` returns a table of named test functions receiving the `kiri_test` assertion helper (`eq`, `ne`, `deep_eq`, `truthy`, `falsy`, `throws`, `has_tag`, `spy`, and `with_host`):
+
+```lua
+local ext = require("init")
+
+return {
+  ["mounts and renders a screen"] = function(t)
+    t.with_host(function(slice, method, args)
+      if slice == "prefs" and method == "get_str" then
+        return "value"
+      end
+      return nil
+    end, function(host)
+      host.mount(ext)
+      t.eq(host.view(ext).type, "screen")
+    end)
+  end,
+}
+```
+
+Currently the runner (`LuaExtensionTestRunner` / `AllExtensionsLuaTest`) lives in the `kirizuku` manager test suite alongside `test/kiri_test.lua` in `kirizuku-extensions`, and validates every `kiri.await(slice, method)` call against the real capability contracts (and excludes `test.lua` / `*_test.lua` from shipped `.zip` bundles):
+
+```sh
+sh gradlew :manager:testDebugUnitTest --tests "moe.shizuku.manager.ext.extensions.AllExtensionsLuaTest"
+```
+
+> Note: A standalone `kiri-test` CLI inside this repo is not yet packaged; external hosts can embed `LuaVm(VmLimits)` and `_prelude.lua` directly to run `test.lua` suites in their own JVM test harness.
