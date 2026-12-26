@@ -210,6 +210,8 @@ sealed interface UiNode {
         val supporting: String? = null,
         val icon: String? = null,
         val iconDrawable: String? = null,
+        /** The `thumbnail` of a `files.read` entry, drawn in place of the icon once there is one. */
+        val thumbnail: String? = null,
         val trailingChevron: Boolean = false,
         val trailingText: String? = null,
         val switchChecked: Boolean? = null,

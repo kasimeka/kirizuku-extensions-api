@@ -284,6 +284,7 @@ object UiNodeParser {
                     supporting = m["supporting"].asStrOrNull(),
                     icon = m["icon"].asStrOrNull(),
                     iconDrawable = m["icon_drawable"].asStrOrNull(),
+                    thumbnail = m["thumbnail"].asStrOrNull(),
                     trailingChevron = m["trailing_chevron"].asBoolOrNull() == true,
                     trailingText = m["trailing_text"].asStrOrNull(),
                     switchChecked = m["switch_checked"].asBoolOrNull(),
