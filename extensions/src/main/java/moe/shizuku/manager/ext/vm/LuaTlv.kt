@@ -16,8 +16,8 @@ object LuaTlv {
     private const val TAG_MAP: Int = 8
 
     const val DEPTH_MAX: Int = 32
-    const val NODES_MAX: Int = 65_536
-    const val BYTES_MAX: Int = 4 * 1024 * 1024
+    const val NODES_MAX: Int = 262_144
+    const val BYTES_MAX: Int = 8 * 1024 * 1024
 
     private const val INT64_BYTES: Int = 8
     private const val UINT32_BYTES: Int = 4

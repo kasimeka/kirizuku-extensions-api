@@ -32,8 +32,8 @@ enum kiri_tlv_tag {
 
 enum {
     KIRI_TLV_DEPTH_MAX = 32,
-    KIRI_TLV_NODES_MAX = 65536,
-    KIRI_TLV_BYTES_MAX = 4 * 1024 * 1024,
+    KIRI_TLV_NODES_MAX = 262144,
+    KIRI_TLV_BYTES_MAX = 8 * 1024 * 1024,
     KIRI_HOOK_STEP = 4096,
 };
 
