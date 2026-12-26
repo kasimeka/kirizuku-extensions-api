@@ -75,25 +75,26 @@ class ExtensionStore(
                 val enabled = prefs.getBoolean(enabledKey(id), true)
                 val hidden = prefs.getBoolean(hiddenKey(id), false)
                 val repo = prefs.getString(repoKey(id), null) ?: OFFICIAL_REPO
+                val prefix = "extensions/$id"
+                val manifestSrc =
+                    runCatching { assets.open("$prefix/manifest.lua").bufferedReader().use { it.readText() } }
+                        .getOrNull() ?: return@mapNotNull null
+                val cacheKey = builtInMetaKey(id)
                 // Disabled modules serve metadata from cache without touching Lua or creating a VM.
                 if (enabledPref && !enabled) {
-                    readCachedManifest(id)?.let { cached ->
+                    cachedManifest(prefs.getString(cacheKey, null), manifestSrc)?.let { cached ->
                         return@mapNotNull InstalledExtension(
                             manifest = cached,
-                            source = ExtensionSource.BuiltIn("extensions/$id"),
+                            source = ExtensionSource.BuiltIn(prefix),
                             enabled = false,
                             hidden = if (hiddenPref) hidden else !cached.defaultInstalled,
                             sourceRepo = repo,
                         )
                     }
                 }
-                val prefix = "extensions/$id"
-                val manifestSrc =
-                    runCatching { assets.open("$prefix/manifest.lua").bufferedReader().use { it.readText() } }
-                        .getOrNull() ?: return@mapNotNull null
                 when (val parsed = ManifestLoader.load(manifestSrc)) {
                     is ManifestResult.Ok -> {
-                        cacheManifest(parsed.manifest)
+                        cacheManifest(cacheKey, parsed.manifest, manifestSrc)
                         val resolvedHidden = if (hiddenPref) hidden else !parsed.manifest.defaultInstalled
                         val resolvedEnabled = if (enabledPref) enabled else parsed.manifest.defaultInstalled
                         InstalledExtension(
@@ -121,8 +122,11 @@ class ExtensionStore(
                 val enabled = prefs.getBoolean(enabledKey(dirId), true)
                 val hidden = prefs.getBoolean(hiddenKey(dirId), false)
                 val repo = prefs.getString(repoKey(dirId), null)
+                val manifestFile = File(dir, "manifest.lua")
+                if (!manifestFile.isFile) return@mapNotNull null
+                val src = runCatching { manifestFile.readText() }.getOrNull() ?: return@mapNotNull null
                 if (!enabled) {
-                    readCachedManifest(dirId)?.let { cached ->
+                    cachedManifest(prefs.getString(userMetaKey(dirId), null), src)?.let { cached ->
                         return@mapNotNull InstalledExtension(
                             manifest = cached,
                             source = ExtensionSource.User(dir),
@@ -132,13 +136,10 @@ class ExtensionStore(
                         )
                     }
                 }
-                val manifestFile = File(dir, "manifest.lua")
-                if (!manifestFile.isFile) return@mapNotNull null
-                val src = runCatching { manifestFile.readText() }.getOrNull() ?: return@mapNotNull null
                 when (val parsed = ManifestLoader.load(src)) {
                     is ManifestResult.Ok -> {
                         val id = parsed.manifest.id.value
-                        cacheManifest(parsed.manifest)
+                        cacheManifest(userMetaKey(dirId), parsed.manifest, src)
                         InstalledExtension(
                             manifest = parsed.manifest,
                             source = ExtensionSource.User(dir),
@@ -157,18 +158,7 @@ class ExtensionStore(
      * Merges built-in APK assets and user-installed extensions by [ExtensionId] so the newest version always wins
      * (whether bundled in the APK or downloaded from GitHub).
      */
-    fun listEffective(): List<InstalledExtension> {
-        val merged = LinkedHashMap<String, InstalledExtension>()
-        listBuiltIn().forEach { merged[it.manifest.id.value] = it }
-        listUser().forEach { user ->
-            val key = user.manifest.id.value
-            val existing = merged[key]
-            if (existing == null || isNewerVersion(user.manifest.version, existing.manifest.version)) {
-                merged[key] = user
-            }
-        }
-        return merged.values.sortedBy { it.manifest.name.lowercase() }
-    }
+    fun listEffective(): List<InstalledExtension> = newestOf(listBuiltIn(), listUser())
 
     fun isEnabled(id: ExtensionId): Boolean = prefs.getBoolean(enabledKey(id.value), true)
 
@@ -257,7 +247,7 @@ class ExtensionStore(
                     putString(repoKey(manifest.id.value), sourceRepo)
                 }
             }
-            cacheManifest(manifest)
+            cacheManifest(userMetaKey(manifest.id.value), manifest, manifestSrc)
             logger.log(ExtensionLogEvent.INSTALLED, manifest.id.value)
             InstallResult.Ok(manifest)
         }.getOrElse { e ->
@@ -276,65 +266,8 @@ class ExtensionStore(
         prefs.edit { putBoolean(hiddenKey(id.value), hidden) }
     }
 
-    fun cacheManifest(manifest: ExtensionManifest) {
-        val obj =
-            JSONObject()
-                .put("id", manifest.id.value)
-                .put("name", manifest.name)
-                .put("version", manifest.version)
-                .put("description", manifest.description)
-                .put("icon", manifest.icon)
-                .put("api", manifest.api)
-                .put("minSdk", manifest.minSdk)
-                .put("entry", manifest.entry)
-                .put("hasUi", manifest.hasUi)
-                .put("defaultInstalled", manifest.defaultInstalled)
-                .put("capabilities", JSONArray(manifest.capabilities.map { it.id }))
-                .put(
-                    "hooks",
-                    JSONObject()
-                        .put("isSupported", manifest.hooks.isSupported)
-                        .put("isActive", manifest.hooks.isActive)
-                        .put("switch", manifest.hooks.switch)
-                        .put("onServerStart", manifest.hooks.onServerStart),
-                )
-        prefs.edit { putString(metaKey(manifest.id.value), obj.toString()) }
-    }
-
-    private fun readCachedManifest(id: String): ExtensionManifest? {
-        val raw = prefs.getString(metaKey(id), null) ?: return null
-        return runCatching {
-            val obj = JSONObject(raw)
-            val extId = ExtensionId.parse(obj.getString("id")) ?: return null
-            val capsArr = obj.optJSONArray("capabilities") ?: JSONArray()
-            val caps =
-                buildSet {
-                    for (i in 0 until capsArr.length()) {
-                        Capability.fromId(capsArr.getString(i))?.let(::add)
-                    }
-                }
-            val hooksObj = obj.optJSONObject("hooks") ?: JSONObject()
-            ExtensionManifest(
-                id = extId,
-                name = obj.getString("name"),
-                version = obj.getString("version"),
-                description = obj.optString("description", ""),
-                icon = obj.optString("icon", ExtensionManifest.DEFAULT_ICON).ifBlank { ExtensionManifest.DEFAULT_ICON },
-                api = obj.getInt("api"),
-                minSdk = obj.optInt("minSdk", 1),
-                entry = obj.optString("entry", ExtensionManifest.DEFAULT_ENTRY),
-                capabilities = caps,
-                hooks =
-                    ExtensionHooks(
-                        isSupported = hooksObj.optBoolean("isSupported", false),
-                        isActive = hooksObj.optBoolean("isActive", false),
-                        switch = hooksObj.optBoolean("switch", false),
-                        onServerStart = hooksObj.optBoolean("onServerStart", false),
-                    ),
-                hasUi = obj.optBoolean("hasUi", true),
-                defaultInstalled = obj.optBoolean("defaultInstalled", true),
-            )
-        }.getOrNull()
+    private fun cacheManifest(key: String, manifest: ExtensionManifest, src: String) {
+        prefs.edit { putString(key, encodeManifest(manifest, src)) }
     }
 
     fun uninstall(id: ExtensionId): Boolean {
@@ -344,7 +277,7 @@ class ExtensionStore(
             prefs.edit {
                 remove(enabledKey(id.value))
                 remove(hiddenKey(id.value))
-                remove(metaKey(id.value))
+                remove(userMetaKey(id.value))
                 remove(repoKey(id.value))
             }
             logger.log(ExtensionLogEvent.REMOVED, id.value)
@@ -379,7 +312,9 @@ class ExtensionStore(
 
     private fun hiddenKey(id: String): String = "hidden_$id"
 
-    private fun metaKey(id: String): String = "meta_$id"
+    private fun builtInMetaKey(id: String): String = "meta_builtin_$id"
+
+    private fun userMetaKey(id: String): String = "meta_user_$id"
 
     private fun repoKey(id: String): String = "repo_$id"
 
@@ -392,6 +327,85 @@ class ExtensionStore(
         private const val FILE_BYTES_MAX = 1024 * 1024
         private const val ENTRIES_MAX = 256
         private const val STREAM_BUFFER_BYTES = 8 * 1024
+
+        /** One per extension: the newest version, and of two alike the built-in one. */
+        internal fun newestOf(
+            builtIn: List<InstalledExtension>,
+            user: List<InstalledExtension>,
+        ): List<InstalledExtension> {
+            val merged = builtIn.associateByTo(LinkedHashMap()) { it.manifest.id.value }
+            user.forEach { ext ->
+                val existing = merged[ext.manifest.id.value]
+                if (existing == null || isNewerVersion(ext.manifest.version, existing.manifest.version)) {
+                    merged[ext.manifest.id.value] = ext
+                }
+            }
+            return merged.values.sortedBy { it.manifest.name.lowercase() }
+        }
+
+        internal fun encodeManifest(manifest: ExtensionManifest, src: String): String {
+            val obj =
+                JSONObject()
+                    .put("src", src)
+                    .put("id", manifest.id.value)
+                    .put("name", manifest.name)
+                    .put("version", manifest.version)
+                    .put("description", manifest.description)
+                    .put("icon", manifest.icon)
+                    .put("api", manifest.api)
+                    .put("minSdk", manifest.minSdk)
+                    .put("entry", manifest.entry)
+                    .put("hasUi", manifest.hasUi)
+                    .put("defaultInstalled", manifest.defaultInstalled)
+                    .put("capabilities", JSONArray(manifest.capabilities.map { it.id }))
+                    .put(
+                        "hooks",
+                        JSONObject()
+                            .put("isSupported", manifest.hooks.isSupported)
+                            .put("isActive", manifest.hooks.isActive)
+                            .put("switch", manifest.hooks.switch)
+                            .put("onServerStart", manifest.hooks.onServerStart),
+                    )
+            return obj.toString()
+        }
+
+        /** Null once the manifest is no longer [src], as after an update of the app that brings another version. */
+        internal fun cachedManifest(raw: String?, src: String): ExtensionManifest? {
+            if (raw == null) return null
+            return runCatching {
+                val obj = JSONObject(raw)
+                if (obj.optString("src") != src) return null
+                val extId = ExtensionId.parse(obj.getString("id")) ?: return null
+                val capsArr = obj.optJSONArray("capabilities") ?: JSONArray()
+                val caps =
+                    buildSet {
+                        for (i in 0 until capsArr.length()) {
+                            Capability.fromId(capsArr.getString(i))?.let(::add)
+                        }
+                    }
+                val hooksObj = obj.optJSONObject("hooks") ?: JSONObject()
+                ExtensionManifest(
+                    id = extId,
+                    name = obj.getString("name"),
+                    version = obj.getString("version"),
+                    description = obj.optString("description", ""),
+                    icon = obj.optString("icon", ExtensionManifest.DEFAULT_ICON).ifBlank { ExtensionManifest.DEFAULT_ICON },
+                    api = obj.getInt("api"),
+                    minSdk = obj.optInt("minSdk", 1),
+                    entry = obj.optString("entry", ExtensionManifest.DEFAULT_ENTRY),
+                    capabilities = caps,
+                    hooks =
+                        ExtensionHooks(
+                            isSupported = hooksObj.optBoolean("isSupported", false),
+                            isActive = hooksObj.optBoolean("isActive", false),
+                            switch = hooksObj.optBoolean("switch", false),
+                            onServerStart = hooksObj.optBoolean("onServerStart", false),
+                        ),
+                    hasUi = obj.optBoolean("hasUi", true),
+                    defaultInstalled = obj.optBoolean("defaultInstalled", true),
+                )
+            }.getOrNull()
+        }
 
         /** Returns `true` when [candidate] is strictly newer than [current] by numeric dot-separated components. */
         fun isNewerVersion(candidate: String, current: String): Boolean {
