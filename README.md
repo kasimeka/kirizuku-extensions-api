@@ -55,7 +55,12 @@ sh gradlew :extensions:testDebugUnitTest :extensions:lintDebug
 
 ### Testing Lua Extensions
 
-Extensions can be unit- and lifecycle-tested directly inside the real `LuaVm` and `_prelude.lua` (without an Android device) by adding a `test.lua` file next to `init.lua`. `test.lua` returns a table of named test functions receiving the `kiri_test` assertion helper (`eq`, `ne`, `deep_eq`, `truthy`, `falsy`, `throws`, `has_tag`, `spy`, and `with_host`):
+`:extensions` ships a public `LuaTestRunner` (`moe.shizuku.manager.ext.test.LuaTestRunner`) and bundled `_test.lua` helper library (`kiri_test`) that execute any extension's `test.lua` inside the real `LuaVm` and `_prelude.lua` (without an Android device). It supports:
+
+- Assertions: `eq`, `ne`, `deep_eq` (with key-path mismatch diffs), `truthy`, `falsy`, `throws`, `has_tag`, `spy`
+- Lifecycle harness: `t.with_host(handler, fn)` wrapping `kiri.await`, `kiri.call`, `kiri.spawn` (queued + flushed after `init`/`update`), `kiri.commit`, `kiri.state`, `kiri.toast`, `kiri.sleep_ms`, `kiri.open_extension`, and `kiri.pick_*_document`
+- Optional capability contract enforcement (`contracts: Map<String, Set<String>>`) failing immediately on unknown slices/methods
+- `LuaTestRunner.validateScreen(luaValue)` to validate UI output via the real `UiNodeParser.parseScreen`
 
 ```lua
 local ext = require("init")
@@ -75,10 +80,13 @@ return {
 }
 ```
 
-Currently the runner (`LuaExtensionTestRunner` / `AllExtensionsLuaTest`) lives in the `kirizuku` manager test suite alongside `test/kiri_test.lua` in `kirizuku-extensions`, and validates every `kiri.await(slice, method)` call against the real capability contracts (and excludes `test.lua` / `*_test.lua` from shipped `.zip` bundles):
+Invoke it from any JVM test suite:
 
-```sh
-sh gradlew :manager:testDebugUnitTest --tests "moe.shizuku.manager.ext.extensions.AllExtensionsLuaTest"
+```kotlin
+val result = LuaTestRunner.runDirectory(
+    extensionDir = File("extensions/my_ext"),
+    libDir = File("lib"),
+    contracts = myCapabilityContracts,
+)
+assertTrue(result.formatFailureSummary(), result.allPassed)
 ```
-
-> Note: A standalone `kiri-test` CLI inside this repo is not yet packaged; external hosts can embed `LuaVm(VmLimits)` and `_prelude.lua` directly to run `test.lua` suites in their own JVM test harness.
