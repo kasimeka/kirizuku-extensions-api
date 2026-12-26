@@ -194,8 +194,8 @@ class ExtensionStore(
 
     /** Parses and validates a package archive or single `.lua` file before asking the user for capability approval. */
     fun inspectPackage(bytes: ByteArray, fileName: String): ManifestResult {
-        if (bytes.size > MAX_ARCHIVE_BYTES) {
-            return ManifestResult.Err("package exceeds ${MAX_ARCHIVE_BYTES / (1024 * 1024)} MB limit")
+        if (bytes.size > ARCHIVE_BYTES_MAX) {
+            return ManifestResult.Err("package exceeds ${ARCHIVE_BYTES_MAX / (1024 * 1024)} MB limit")
         }
         if (fileName.endsWith(".lua", ignoreCase = true)) {
             return ManifestLoader.load(bytes.toString(Charsets.UTF_8))
@@ -207,8 +207,8 @@ class ExtensionStore(
     }
 
     fun installPackage(bytes: ByteArray, fileName: String, sourceRepo: String? = null): InstallResult {
-        if (bytes.size > MAX_ARCHIVE_BYTES) {
-            return InstallResult.Err("package exceeds ${MAX_ARCHIVE_BYTES / (1024 * 1024)} MB limit")
+        if (bytes.size > ARCHIVE_BYTES_MAX) {
+            return InstallResult.Err("package exceeds ${ARCHIVE_BYTES_MAX / (1024 * 1024)} MB limit")
         }
         val files =
             if (fileName.endsWith(".lua", ignoreCase = true)) {
@@ -232,7 +232,7 @@ class ExtensionStore(
         val staging = File(rootDir, ".installing-${manifest.id.value}")
         staging.deleteRecursively()
         if (!staging.mkdirs()) return InstallResult.Err("cannot create staging directory")
-        try {
+        return runCatching {
             files.forEach { (relPath, data) ->
                 val out = File(staging, relPath)
                 out.parentFile?.mkdirs()
@@ -242,7 +242,7 @@ class ExtensionStore(
             dest.deleteRecursively()
             if (!staging.renameTo(dest)) {
                 staging.deleteRecursively()
-                return InstallResult.Err("cannot finalize extension directory")
+                return@runCatching InstallResult.Err("cannot finalize extension directory")
             }
             prefs.edit {
                 putBoolean(enabledKey(manifest.id.value), true)
@@ -253,10 +253,10 @@ class ExtensionStore(
             }
             cacheManifest(manifest)
             logger.log(ExtensionLogEvent.INSTALLED, manifest.id.value)
-            return InstallResult.Ok(manifest)
-        } catch (e: Exception) {
+            InstallResult.Ok(manifest)
+        }.getOrElse { e ->
             staging.deleteRecursively()
-            return InstallResult.Err(e.message ?: "install failed")
+            InstallResult.Err(e.message ?: "install failed")
         }
     }
 
@@ -355,11 +355,11 @@ class ExtensionStore(
                 while (true) {
                     val entry = zis.nextEntry ?: break
                     entries++
-                    if (entries > MAX_ENTRIES) return null
+                    if (entries > ENTRIES_MAX) return null
                     if (entry.isDirectory) continue
                     val name = entry.name.removePrefix("./")
                     if (!ManifestLoader.isSafeRelativePath(name)) return null
-                    val remaining = minOf(MAX_FILE_BYTES.toLong(), MAX_UNPACKED_BYTES - total).toInt()
+                    val remaining = minOf(FILE_BYTES_MAX.toLong(), UNPACKED_BYTES_MAX - total).toInt()
                     val data = readBounded(zis, remaining) ?: return null
                     total += data.size
                     files[name] = data
@@ -381,10 +381,10 @@ class ExtensionStore(
         const val OFFICIAL_REPO = "kasimeka/kirizuku-extensions"
         private const val PREFS_NAME = "lua_extensions"
         private const val EXTENSIONS_DIR = "extensions"
-        const val MAX_ARCHIVE_BYTES = 8 * 1024 * 1024
-        private const val MAX_UNPACKED_BYTES = 16 * 1024 * 1024
-        private const val MAX_FILE_BYTES = 1024 * 1024
-        private const val MAX_ENTRIES = 256
+        const val ARCHIVE_BYTES_MAX = 8 * 1024 * 1024
+        private const val UNPACKED_BYTES_MAX = 16 * 1024 * 1024
+        private const val FILE_BYTES_MAX = 1024 * 1024
+        private const val ENTRIES_MAX = 256
         private const val STREAM_BUFFER_BYTES = 8 * 1024
 
         /** Reads up to [maxBytes] from [input], returning `null` immediately if the stream exceeds the cap. */

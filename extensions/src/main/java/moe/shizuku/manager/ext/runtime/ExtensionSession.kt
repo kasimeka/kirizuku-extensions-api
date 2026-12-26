@@ -367,7 +367,7 @@ class ExtensionSession(
         scope.cancelScope()
         logger.log(ExtensionLogEvent.UNLOADED, manifest.id.value)
         vmExecutor.execute {
-            runCatching { vm?.close() }.getOrNull()
+            val _ = runCatching { vm?.close() }
             vm = null
             vmExecutor.shutdown()
         }

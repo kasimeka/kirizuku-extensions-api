@@ -20,10 +20,10 @@ sealed interface ManifestResult {
 /** Loads and validates `manifest.lua` in an isolated 256 KB / 50k-instruction zero-capability VM. */
 object ManifestLoader {
 
-    private const val MAX_NAME_LEN = 64
-    private const val MAX_VERSION_LEN = 32
-    private const val MAX_DESC_LEN = 256
-    private const val MAX_CAPS = 32
+    private const val NAME_LEN_MAX = 64
+    private const val VERSION_LEN_MAX = 32
+    private const val DESC_LEN_MAX = 256
+    private const val CAPS_MAX = 32
     private const val DEFAULT_MIN_SDK = 24
 
     fun load(source: String): ManifestResult {
@@ -58,13 +58,13 @@ object ManifestLoader {
         val id = ExtensionId.parse(rawId) ?: return ManifestResult.Err("invalid manifest.id: $rawId")
 
         val name = map["name"].asStrOrNull()?.trim().orEmpty()
-        if (name.isEmpty() || name.length > MAX_NAME_LEN) {
-            return ManifestResult.Err("manifest.name must be 1..$MAX_NAME_LEN characters")
+        if (name.isEmpty() || name.length > NAME_LEN_MAX) {
+            return ManifestResult.Err("manifest.name must be 1..$NAME_LEN_MAX characters")
         }
 
         val version = map["version"].asStrOrNull()?.trim().orEmpty()
-        if (version.isEmpty() || version.length > MAX_VERSION_LEN) {
-            return ManifestResult.Err("manifest.version must be 1..$MAX_VERSION_LEN characters")
+        if (version.isEmpty() || version.length > VERSION_LEN_MAX) {
+            return ManifestResult.Err("manifest.version must be 1..$VERSION_LEN_MAX characters")
         }
 
         val api = map["api"].asIntOrNull() ?: return ManifestResult.Err("manifest.api is required")
@@ -72,7 +72,7 @@ object ManifestLoader {
             return ManifestResult.Err("unsupported manifest.api: $api (expected ${ExtensionManifest.CURRENT_API_VERSION})")
         }
 
-        val description = map["description"].asStrOrNull()?.trim().orEmpty().take(MAX_DESC_LEN)
+        val description = map["description"].asStrOrNull()?.trim().orEmpty().take(DESC_LEN_MAX)
         val icon = map["icon"].asStrOrNull()?.trim().takeUnless { it.isNullOrEmpty() } ?: ExtensionManifest.DEFAULT_ICON
         val minSdk = map["min_sdk"].asIntOrNull() ?: DEFAULT_MIN_SDK
         if (minSdk < 1) return ManifestResult.Err("invalid manifest.min_sdk: $minSdk")
@@ -127,7 +127,7 @@ object ManifestLoader {
     private fun parseCapabilities(raw: LuaValue?): CapParse {
         if (raw == null || raw is LuaValue.Nil) return CapParse.Ok(emptySet())
         val items = raw.asArrayOrNull() ?: return CapParse.Err("manifest.capabilities must be an array")
-        if (items.size > MAX_CAPS) return CapParse.Err("manifest.capabilities exceeds $MAX_CAPS entries")
+        if (items.size > CAPS_MAX) return CapParse.Err("manifest.capabilities exceeds $CAPS_MAX entries")
         val out = LinkedHashSet<Capability>(items.size)
         for (item in items) {
             val id = item.asStrOrNull() ?: return CapParse.Err("capability id must be a string")

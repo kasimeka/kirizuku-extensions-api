@@ -42,6 +42,12 @@ android {
 
     lint {
         lintConfig = file("lint.xml")
+        warningsAsErrors = true
+        abortOnError = true
+        checkAllWarnings = true
+        checkReleaseBuilds = true
+        explainIssues = true
+        disable += listOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable")
     }
 }
 
@@ -51,6 +57,10 @@ kotlin {
         progressiveMode.set(true)
         freeCompilerArgs.add("-Xcontext-sensitive-resolution")
     }
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
 }
 
 val buildHostKirilua = tasks.register("buildHostKirilua") {

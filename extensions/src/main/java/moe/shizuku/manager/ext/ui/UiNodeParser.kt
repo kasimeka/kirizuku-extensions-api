@@ -10,12 +10,12 @@ import moe.shizuku.manager.ext.vm.asStrOrNull
 
 /** Parses declarative Lua UI tables into strongly typed [UiScreenNode] trees with depth/node bounds. */
 object UiNodeParser {
-    private const val MAX_NODES = 16_384
-    private const val MAX_DEPTH = 24
-    private const val MAX_SPARKLINE_POINTS = 512
-    private const val MAX_PALETTE_CARDS = 32
-    private const val MAX_STRIP_SWATCHES = 12
-    private const val MAX_LOG_LINES = 3_000
+    private const val NODES_MAX = 16_384
+    private const val DEPTH_MAX = 24
+    private const val SPARKLINE_POINTS_MAX = 512
+    private const val GRID_CHILDREN_MAX = 32
+    private const val STRIP_SWATCHES_MAX = 12
+    private const val LOG_LINES_MAX = 3_000
 
     fun parseScreen(root: LuaValue): UiScreenNode {
         val map = root.asMapOrNull() ?: return UiScreenNode(null, null, null, null, UiNode.ErrorCard("screen must be a table"), null, null)
@@ -37,7 +37,7 @@ object UiNodeParser {
 
         fun take(): Boolean {
             count++
-            return count <= MAX_NODES
+            return count <= NODES_MAX
         }
     }
 
@@ -176,7 +176,7 @@ object UiNodeParser {
         raw.asArrayOrNull().orEmpty().mapNotNull { parseNode(it, counter, depth + 1) }
 
     fun parseNode(raw: LuaValue, counter: Counter = Counter(), depth: Int = 0): UiNode {
-        if (depth > MAX_DEPTH || !counter.take()) return UiNode.Note("UI tree limit exceeded", error = true)
+        if (depth > DEPTH_MAX || !counter.take()) return UiNode.Note("UI tree limit exceeded", error = true)
         val m = raw.asMapOrNull() ?: return UiNode.Note("UI node must be a table", error = true)
         return when (val type = m["type"].asStrOrNull()) {
             "list" ->
@@ -370,7 +370,7 @@ object UiNodeParser {
                     detail = m["detail"].asStrOrNull().orEmpty(),
                     values =
                         m["values"].asArrayOrNull().orEmpty()
-                            .take(MAX_SPARKLINE_POINTS)
+                            .take(SPARKLINE_POINTS_MAX)
                             .mapNotNull { it.asDoubleOrNull()?.toFloat() }
                             .filter { it.isFinite() },
                     tone = UiTone.fromId(m["tone"].asStrOrNull()),
@@ -379,7 +379,7 @@ object UiNodeParser {
                 val columns = (m["columns"].asIntOrNull() ?: 3).coerceIn(1, 6)
                 val spacingDp = (m["spacing_dp"].asIntOrNull() ?: 8).coerceIn(0, 32)
                 val children =
-                    m["children"].asArrayOrNull().orEmpty().take(MAX_PALETTE_CARDS).map { parseNode(it, counter, depth + 1) }
+                    m["children"].asArrayOrNull().orEmpty().take(GRID_CHILDREN_MAX).map { parseNode(it, counter, depth + 1) }
                 UiNode.Grid(columns = columns, spacingDp = spacingDp, children = children)
             }
             "surface" -> {
@@ -407,7 +407,7 @@ object UiNodeParser {
             "swatch_strip" -> {
                 val argbs =
                     m["argbs"].asArrayOrNull().orEmpty()
-                        .take(MAX_STRIP_SWATCHES)
+                        .take(STRIP_SWATCHES_MAX)
                         .mapNotNull { it.asIntOrNull() }
                 UiNode.SwatchStrip(
                     argbs = argbs,
@@ -425,7 +425,7 @@ object UiNodeParser {
                 )
             "code_log" -> {
                 val lines =
-                    m["lines"].asArrayOrNull().orEmpty().take(MAX_LOG_LINES).mapIndexedNotNull { idx, entry ->
+                    m["lines"].asArrayOrNull().orEmpty().take(LOG_LINES_MAX).mapIndexedNotNull { idx, entry ->
                         val lm = entry.asMapOrNull() ?: return@mapIndexedNotNull null
                         UiLogLine(
                             id = lm["id"].asStrOrNull() ?: idx.toString(),

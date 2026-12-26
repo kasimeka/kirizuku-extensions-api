@@ -95,11 +95,16 @@ class LuaVm(limits: VmLimits) : AutoCloseable {
         val status = framed[0].toInt() and BYTE_MASK
         val payload = framed.copyOfRange(1, framed.size)
         return if (status == STATUS_OK) {
-            try {
-                LuaResult.Ok(LuaTlv.decode(payload))
-            } catch (e: LuaTlv.CodecException) {
-                LuaResult.Err(LuaError.CodecError(e.message ?: "invalid return TLV"))
-            }
+            runCatching { LuaTlv.decode(payload) }.fold(
+                onSuccess = { LuaResult.Ok(it) },
+                onFailure = { e ->
+                    if (e is LuaTlv.CodecException) {
+                        LuaResult.Err(LuaError.CodecError(e.message ?: "invalid return TLV"))
+                    } else {
+                        throw e
+                    }
+                },
+            )
         } else {
             val msg = String(payload, StandardCharsets.UTF_8)
             LuaResult.Err(errorFromStatus(status, msg))
