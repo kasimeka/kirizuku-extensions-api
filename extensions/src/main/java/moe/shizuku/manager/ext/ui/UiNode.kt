@@ -12,8 +12,12 @@ data class UiScreenNode(
     val sheet: UiSheet?,
     val fabMenu: UiFabMenu? = null,
     val drawer: UiDrawer? = null,
+    val bottomBar: UiBottomBar? = null,
     val dimmed: Boolean = false,
 )
+
+/** What stays below the part that scrolls: [buttons] side by side, with [child] above them. */
+data class UiBottomBar(val buttons: List<UiNode.Button>, val child: UiNode? = null)
 
 data class UiBreadcrumbItem(
     val id: String,

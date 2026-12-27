@@ -74,7 +74,7 @@ class NewestExtensionTest {
         assertNull(ExtensionStore.cachedManifest(remembered, "version 2.1.0"))
         assertNull(
             ExtensionStore.cachedManifest(
-                remembered.replace("\"api\":3", "\"api\":2"),
+                remembered.replace("\"api\":4", "\"api\":3"),
                 "version 2.0.4",
             )
         )

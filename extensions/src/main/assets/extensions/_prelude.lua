@@ -456,6 +456,12 @@ local ui = {
   bottom_sheet = function(props)
     return make_node("bottom_sheet", props)
   end,
+  bottom_bar = function(props)
+    if type(props) ~= "table" or type(props.buttons) ~= "table" or #props.buttons == 0 then
+      error("ui.bottom_bar requires a 'buttons' table", 2)
+    end
+    return make_node("bottom_bar", props)
+  end,
   breadcrumbs = function(props)
     if type(props) ~= "table" or type(props.items) ~= "table" then
       error("ui.breadcrumbs requires an 'items' table", 2)
@@ -715,10 +721,12 @@ function kiri.strings(fallback, languages)
     if type(text) ~= "string" then
       error("there is no text '" .. tostring(key) .. "'", 2)
     end
-    return (string.gsub(text, "{(%d+)}", function(index)
-      local arg = args[tonumber(index)]
-      return arg ~= nil and tostring(arg) or nil
-    end))
+    return (
+      string.gsub(text, "{(%d+)}", function(index)
+        local arg = args[tonumber(index)]
+        return arg ~= nil and tostring(arg) or nil
+      end)
+    )
   end
 end
 
@@ -747,10 +755,6 @@ end
 
 function kiri.clipboard_copy(text, sensitive)
   return kiri._core("clipboard_copy", { text = text, sensitive = sensitive == true })
-end
-
-function kiri.clipboard_read()
-  return kiri._core("clipboard_read", nil)
 end
 
 function kiri.read_uri(uri)

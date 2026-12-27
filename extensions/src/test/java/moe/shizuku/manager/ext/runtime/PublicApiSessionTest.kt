@@ -44,24 +44,25 @@ class PublicApiSessionTest {
             }
         }
 
+    private fun manifest(capabilities: Set<Capability>) =
+        ExtensionManifest(
+            id = requireNotNull(ExtensionId.parse("public_api")),
+            name = "Public API",
+            version = "1.0.0",
+            description = "",
+            icon = ExtensionManifest.DEFAULT_ICON,
+            minSdk = 24,
+            entry = ExtensionManifest.DEFAULT_ENTRY,
+            capabilities = capabilities,
+            hooks = ExtensionHooks(),
+        )
+
     /** What [body] returned, shown by an extension that ran it in a coroutine of its own. */
     private fun run(
         body: String,
         capabilities: Set<Capability> = setOf(Capability.FILES_READ, Capability.FILES_WRITE),
         grant: ExtensionGrant = ExtensionGrant.Once,
     ): String {
-        val manifest =
-            ExtensionManifest(
-                id = requireNotNull(ExtensionId.parse("public_api")),
-                name = "Public API",
-                version = "1.0.0",
-                description = "",
-                icon = ExtensionManifest.DEFAULT_ICON,
-                minSdk = 24,
-                entry = ExtensionManifest.DEFAULT_ENTRY,
-                capabilities = capabilities,
-                hooks = ExtensionHooks(),
-            )
         val entry =
             """
             local function body()
@@ -83,7 +84,7 @@ class PublicApiSessionTest {
                 .trimIndent()
         val session =
             ExtensionSession(
-                manifest = manifest,
+                manifest = manifest(capabilities),
                 preludeSource = File("src/main/assets/extensions/_prelude.lua").readText(),
                 entrySource = entry,
                 moduleLoader = { null },
@@ -172,6 +173,28 @@ class PublicApiSessionTest {
             )
         assertTrue(answer, "needs 'files.write'" in answer)
         assertEquals(emptyList<Capability>(), asked)
+        assertEquals(emptyList<String>(), called)
+    }
+
+    @Test
+    fun `a hook that runs without a screen cannot use what is not declared`() {
+        val entry =
+            """
+            return {
+              switch_is_on = function()
+                local ok, answer = pcall(kiri.files.mkdir, { path = "/a" })
+                return tostring(answer)
+              end,
+            }
+            """
+                .trimIndent()
+        val answer =
+            ExtensionHeadlessRunner(
+                    preludeSource = File("src/main/assets/extensions/_prelude.lua").readText(),
+                    capabilities = CapabilityRegistry({ _, _, _ -> LuaValue.Nil }, listOf(files)),
+                )
+                .callHook(manifest(setOf(Capability.FILES_READ)), entry, "switch_is_on")
+        assertTrue(answer.toString(), "needs 'files.write'" in answer.toString())
         assertEquals(emptyList<String>(), called)
     }
 

@@ -16,7 +16,7 @@ class PublicApiLuaTest {
         File(dir, "manifest.lua")
             .writeText(
                 """
-                return { id = "demo", name = "Demo", version = "1.0.0", api = 3, min_sdk = 24, entry = "init.lua",
+                return { id = "demo", name = "Demo", version = "1.0.0", api = 4, min_sdk = 24, entry = "init.lua",
                   capabilities = { "files.read" } }
                 """
             )

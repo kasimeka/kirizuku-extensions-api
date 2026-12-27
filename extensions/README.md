@@ -6,9 +6,9 @@ Standalone Android library module with **zero dependency on `:manager`**, Compos
 
 1. Add `implementation project(":extensions")` (and ship `libkirilua.so` from the shared Rust workspace, or override its path for host JVM unit tests with `-Pkirilua.rustDir=/path/to/rust`).
 2. Answer the public API (`kiri.<namespace>.<name>` in Lua): build an `ApiNamespace` with `apiNamespace("files") { on("mkdir") { ... } }` for each namespace you support and pass them to `CapabilityRegistry(providers, namespaces)`. A handler reads its checked arguments from `args`, returns its value, and fails with `refuse(ApiErrorCode.NOT_FOUND, "...")`. `ApiContract` lists every function with its capability and whether it asks the user; the registry enforces both, and answers `unsupported` for what you leave out.
-3. Implement `CapabilityProvider` for the always-available `core` slice, and for the slices that extensions of `api = 1` and `2` call if you want to run those. Slices are closed from `api = 3` on.
+3. Implement `CoreFunctions` for the functions directly on `kiri`, which need no capability.
 4. Create an `ExtensionStore(context, logger)` to discover built-in (`assets/extensions/<id>/`) and user-installed (`<filesDir>/extensions/<id>/`) extensions. Disabled modules serve metadata from cache without loading Lua or creating a VM.
-5. Create an `ExtensionPermissions(context)` instance to persist per-module grants (`Permanent`, `Timed`, `Once`, `Denied`). Public functions marked `PROMPTED` in `ApiContract` ask for one; for older slices `CapabilityProvider.requiresRuntimeGrant(method)` decides.
+5. Create an `ExtensionPermissions(context)` instance to persist per-module grants (`Permanent`, `Timed`, `Once`, `Denied`). Public functions marked `PROMPTED` in `ApiContract` ask for one.
 6. Run interactive extensions with `ExtensionSession(...)` and collect `StateFlow<UiScreenState>` (render `UiScreenNode` with your own UI layer), `pickerRequest`, `permissionRequest`, and `navRequest`.
 7. Run headless hooks (`is_supported`, `is_active`, `switch_is_on`, `switch_apply`, `on_server_start`) with `ExtensionHeadlessRunner`.
 8. Optionally inject an `ExtensionLogger` callback to forward `INSTALLED`, `REMOVED`, `LOAD_FAILED`, `RUNTIME_ERROR`, and `BUDGET_EXCEEDED` events into your app's telemetry.
@@ -25,7 +25,7 @@ return {
   version = "1.0.0",
   description = "Example extension",
   icon = "outlined.widgets",
-  api = 3,
+  api = 4,
   min_sdk = 24,
   entry = "init.lua",
   has_ui = true,

@@ -282,6 +282,29 @@ class UiNodeParserTest {
     }
 
     @Test
+    fun `a bottom bar holds buttons and what stands above them`() {
+        fun button(id: String) =
+            LuaValue.map(
+                "type" to LuaValue.of("button"),
+                "id" to LuaValue.of(id),
+                "label" to LuaValue.of(id),
+            )
+        val note = LuaValue.map("type" to LuaValue.of("note"), "text" to LuaValue.of("Installing"))
+        fun bar(vararg buttons: LuaValue) =
+            UiNodeParser.parseScreen(
+                    LuaValue.map(
+                        "bottom_bar" to
+                            LuaValue.map("buttons" to LuaValue.array(*buttons), "child" to note)
+                    )
+                )
+                .bottomBar
+        val parsed = bar(note, button("open"), button("go"))
+        assertEquals(listOf("open", "go"), parsed?.buttons?.map { it.id })
+        assertEquals("Installing", (parsed?.child as UiNode.Note).text)
+        assertEquals(null, bar(note))
+    }
+
+    @Test
     fun `a paged list keeps its window inside the list and bounds its rows`() {
         val rows =
             List(ListWindow.ROWS_MAX + 20) {

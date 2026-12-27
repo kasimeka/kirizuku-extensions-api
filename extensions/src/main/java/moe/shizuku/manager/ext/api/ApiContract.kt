@@ -71,6 +71,7 @@ object ApiContract {
                     declared("status")
                     prompted("set_gate")
                 },
+                namespace("clipboard", Capability.CLIPBOARD_READ) { prompted("read") },
                 namespace("device", Capability.DEVICE_INFO) { declared("snapshot") },
                 namespace("display", Capability.DISPLAY) {
                     declared("status")

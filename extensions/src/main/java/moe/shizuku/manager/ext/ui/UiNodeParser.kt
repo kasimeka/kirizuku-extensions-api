@@ -19,6 +19,7 @@ object UiNodeParser {
     private const val STRIP_SWATCHES_MAX = 12
     private const val LOG_LINES_MAX = 3_000
     private const val BREADCRUMBS_MAX = 64
+    private const val BOTTOM_BUTTONS_MAX = 3
     private const val FAB_ITEMS_MAX = 12
     private const val DRAWER_SECTIONS_MAX = 16
     private const val DRAWER_ITEMS_MAX = 128
@@ -61,8 +62,22 @@ object UiNodeParser {
             sheet = map["sheet"]?.let { parseSheet(it, counter, 1) },
             fabMenu = map["fab_menu"]?.let { parseFabMenu(it) },
             drawer = map["drawer"]?.let { parseDrawer(it) },
+            bottomBar = map["bottom_bar"]?.let { parseBottomBar(it, counter) },
             dimmed = map["dimmed"].asBoolOrNull() == true,
         )
+    }
+
+    private fun parseBottomBar(raw: LuaValue, counter: Counter): UiBottomBar? {
+        val m = raw.asMapOrNull() ?: return null
+        val buttons =
+            m["buttons"]
+                .asArrayOrNull()
+                .orEmpty()
+                .take(BOTTOM_BUTTONS_MAX)
+                .map { parseNode(it, counter, 1) }
+                .filterIsInstance<UiNode.Button>()
+        if (buttons.isEmpty()) return null
+        return UiBottomBar(buttons, m["child"]?.let { parseNode(it, counter, 1) })
     }
 
     private fun parseBreadcrumbs(raw: LuaValue): UiBreadcrumbs? {

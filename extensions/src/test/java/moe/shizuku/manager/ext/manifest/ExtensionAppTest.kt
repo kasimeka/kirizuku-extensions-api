@@ -13,7 +13,7 @@ class ExtensionAppTest {
     private fun source(
         app: String,
         name: String = "Notes",
-        api: Int = 3,
+        api: Int = 4,
         capabilities: String = "\"app\"",
     ) =
         """return { id = "notes", name = "$name", version = "1", icon = "outlined.edit", api = $api,

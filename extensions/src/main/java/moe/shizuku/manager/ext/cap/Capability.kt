@@ -43,6 +43,15 @@ data class Capability(
                     "List apps, labels, and users",
                 )
             )
+        val CLIPBOARD_READ =
+            register(
+                Capability(
+                    "clipboard.read",
+                    RiskLevel.ELEVATED,
+                    "Read the clipboard",
+                    "See what you copied last",
+                )
+            )
         val APPOPS =
             register(
                 Capability(

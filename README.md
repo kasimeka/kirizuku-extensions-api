@@ -25,7 +25,7 @@ return {
   version = "1.0.0",
   description = "Example extension",
   icon = "outlined.widgets",
-  api = 3,
+  api = 4,
   min_sdk = 24,
   entry = "init.lua",
   has_ui = true,
