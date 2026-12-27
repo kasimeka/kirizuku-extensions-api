@@ -2,6 +2,8 @@
 
 ---@alias KiriCapability
 ---| "apps.read"
+---| "apps.manage"
+---| "apps.manage_kirizuku"
 ---| "storage"
 ---| "gallery"
 ---| "clipboard.read"
@@ -826,6 +828,37 @@ function ui.drawer(props) end
 ---@field removed boolean Uninstalled with its data kept.
 ---@field first_install_time integer
 ---@field last_update_time integer
+
+--- `suspend` leaves the icon, greyed out; `disable` takes it away too.
+---@alias KiriFreezeHow "suspend" | "disable"
+
+--- From the least to the most limited. Android itself gives `exempted`, which cannot be set.
+---@alias KiriBackgroundLimit "exempted" | "active" | "working_set" | "frequent" | "rare" | "restricted" | "never"
+
+---@class KiriAppBackground : KiriApp
+---@field limit KiriBackgroundLimit? Absent when Android does not say.
+---@field battery_exempt boolean Whether battery optimisation leaves it alone. One answer for the app in every user.
+
+---@class KiriAppsArgs
+---@field apps KiriAppArgs[] Up to 1024.
+
+---@class KiriFreezeArgs : KiriAppsArgs
+---@field frozen boolean
+---@field how KiriFreezeHow? To freeze: `suspend` by default. Unfreezing undoes both.
+
+---@class KiriBackgroundLimitArgs : KiriAppsArgs
+---@field limit KiriBackgroundLimit
+
+---@class KiriBatteryExemptArgs : KiriAppsArgs
+---@field exempt boolean
+
+---@class KiriUninstallArgs : KiriAppsArgs
+---@field keep_data boolean?
+
+--- What came of a call for several apps, as Android has it afterwards.
+---@class KiriAppsChanged
+---@field done KiriApp[]
+---@field failed KiriApp[]
 
 ---@class KiriLaunchableApp
 ---@field package_name string
@@ -1870,6 +1903,8 @@ function appops.set_modes(args) end
 function appops.set_blocked(args) end
 
 ---@class KiriAppsNamespace
+---@field background_limit KiriEnum<KiriBackgroundLimit> | { active: "active", working_set: "working_set", frequent: "frequent", rare: "rare", restricted: "restricted", never: "never" }
+---@field freeze_how KiriEnum<KiriFreezeHow> | { suspend: "suspend", disable: "disable" }
 local apps = {}
 
 --- Needs `apps.read`.
@@ -1887,6 +1922,57 @@ function apps.copies(args) end
 ---@param args? KiriPageArgs
 ---@return KiriOk<KiriPage<KiriLaunchableApp>> | KiriErr
 function apps.launchable(args) end
+
+--- How each app may work in the background, one row per app and user.
+--- Needs `apps.read`.
+---@param args? KiriPageArgs
+---@return KiriOk<KiriPage<KiriAppBackground>> | KiriErr
+function apps.background(args) end
+
+--- Opens the app's page in Android's settings, which has Force stop and Clear data.
+--- Needs `apps.read`.
+---@param args KiriAppArgs
+---@return KiriOk<nil> | KiriErr
+function apps.open_settings(args) end
+
+--- Keeps apps off until they are unfrozen, with their data. The change stays when the extension is turned off.
+---
+--- `apps.manage` is for every app but kirizuku, `apps.manage_kirizuku` for kirizuku alone, with the icons of its
+--- extensions and Android's shell app. A call that names both kinds needs both and otherwise does nothing.
+--- Needs `apps.manage` or `apps.manage_kirizuku`, and asks the user.
+---@param args KiriFreezeArgs
+---@return KiriOk<KiriAppsChanged> | KiriErr
+function apps.set_frozen(args) end
+
+--- Android moves an app to another limit by itself when it is used. Where the phone has app standby turned off, no limit
+--- holds and every app is in `failed`.
+--- Needs `apps.manage` or `apps.manage_kirizuku`, and asks the user.
+---@param args KiriBackgroundLimitArgs
+---@return KiriOk<KiriAppsChanged> | KiriErr
+function apps.set_background_limit(args) end
+
+--- For the app in every user, whichever one is named.
+--- Needs `apps.manage` or `apps.manage_kirizuku`, and asks the user.
+---@param args KiriBatteryExemptArgs
+---@return KiriOk<KiriAppsChanged> | KiriErr
+function apps.set_battery_exempt(args) end
+
+--- Brings back apps that are still on the phone but gone for that user, as system apps are after `uninstall`.
+--- Needs `apps.manage` or `apps.manage_kirizuku`, and asks the user.
+---@param args KiriAppsArgs
+---@return KiriOk<KiriAppsChanged> | KiriErr
+function apps.restore(args) end
+
+--- For the named users only. The user always sees the whole list first, and can leave some out: those are in neither
+--- `done` nor `failed`. `denied` is the answer when none is left. It needs this extension's screen to be open: from a
+--- hook, show a notification that opens it.
+---
+--- Android 17 lets only root uninstall a system app: with Shizuku started over adb it is in `failed`, and `set_frozen`
+--- with `how = "disable"` comes closest.
+--- Needs `apps.manage` or `apps.manage_kirizuku`.
+---@param args KiriUninstallArgs
+---@return KiriOk<KiriAppsChanged> | KiriErr
+function apps.uninstall(args) end
 
 ---@class KiriAutostartNamespace
 local autostart = {}

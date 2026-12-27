@@ -43,6 +43,24 @@ data class Capability(
                     "List apps, labels, and users",
                 )
             )
+        val APPS_MANAGE =
+            register(
+                Capability(
+                    "apps.manage",
+                    RiskLevel.HIGH,
+                    "Manage apps",
+                    "Freeze, limit, uninstall and restore any app but kirizuku",
+                )
+            )
+        val APPS_MANAGE_KIRIZUKU =
+            register(
+                Capability(
+                    "apps.manage_kirizuku",
+                    RiskLevel.HIGH,
+                    "Manage kirizuku",
+                    "Freeze, limit and uninstall kirizuku itself, which can stop it from working",
+                )
+            )
         val STORAGE =
             register(
                 Capability(

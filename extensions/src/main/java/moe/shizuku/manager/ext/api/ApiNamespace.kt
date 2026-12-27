@@ -2,6 +2,7 @@ package moe.shizuku.manager.ext.api
 
 import java.io.InputStream
 import moe.shizuku.manager.ext.cap.CallContext
+import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.vm.LuaValue
 
 /** A call that has its capability and grant: who makes it, and with what. */
@@ -56,6 +57,9 @@ typealias ApiHandler = ApiCall.() -> LuaValue
  */
 typealias ApiFollower = ApiCall.() -> Followed?
 
+/** Which capabilities a call needs, for a function where its arguments decide that. */
+typealias ApiNeeds = ApiCall.() -> Set<Capability>
+
 /**
  * The host's side of one or more functions of `kiri.<name>`; each answers with its value or throws
  * [ApiException].
@@ -64,11 +68,13 @@ class ApiNamespace(
     val name: String,
     val handlers: Map<String, ApiHandler>,
     val followers: Map<String, ApiFollower> = emptyMap(),
+    val needs: Map<String, ApiNeeds> = emptyMap(),
 )
 
 class ApiNamespaceBuilder {
     internal val handlers = mutableMapOf<String, ApiHandler>()
     internal val followers = mutableMapOf<String, ApiFollower>()
+    internal val needs = mutableMapOf<String, ApiNeeds>()
 
     fun on(method: String, handler: ApiHandler) {
         check(handlers.put(method, handler) == null) { "'$method' has two handlers" }
@@ -79,7 +85,15 @@ class ApiNamespaceBuilder {
         on(method, handler)
         followers[method] = followed
     }
+
+    /** As [on], for a function whose arguments decide which of its capabilities it needs. */
+    fun onNeeding(method: String, needed: ApiNeeds, handler: ApiHandler) {
+        on(method, handler)
+        needs[method] = needed
+    }
 }
 
 fun apiNamespace(name: String, fill: ApiNamespaceBuilder.() -> Unit): ApiNamespace =
-    ApiNamespaceBuilder().apply(fill).let { ApiNamespace(name, it.handlers, it.followers) }
+    ApiNamespaceBuilder().apply(fill).let {
+        ApiNamespace(name, it.handlers, it.followers, it.needs)
+    }

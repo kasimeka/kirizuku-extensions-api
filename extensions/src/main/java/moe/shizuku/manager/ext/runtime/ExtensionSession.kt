@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import moe.shizuku.manager.ext.api.ApiContract
 import moe.shizuku.manager.ext.api.ApiErrorCode
-import moe.shizuku.manager.ext.api.ApiMethod
+import moe.shizuku.manager.ext.api.ApiException
 import moe.shizuku.manager.ext.api.ApiResult
 import moe.shizuku.manager.ext.api.Followed
 import moe.shizuku.manager.ext.cap.CallContext
@@ -315,24 +315,30 @@ class ExtensionSession(
     }
 
     private suspend fun callApi(path: String, args: LuaValue, follow: LuaValue?): LuaValue {
-        val method = capabilities.apiMethod(callContext, path)
-        val canAsk = permissions != null || permissionHandler != null
-        val settled =
-            method.gate == ApiMethod.Gate.DECLARED ||
-                !canAsk ||
-                permissions?.check(manifest.id, method.capability) == true
-        val granted = settled || requestGrant(method.capability, path)
-        return if (granted) {
-            val followed =
-                if (follow == null) null else capabilities.followed(callContext, path, args)
-            if (followed == null) {
-                withContext(Dispatchers.IO) { capabilities.invokeApi(callContext, path, args) }
-            } else {
-                answerAfter(follow.asIntOrNull(), followed, path, args)
+        val asked =
+            try {
+                withContext(Dispatchers.IO) { capabilities.prompts(callContext, path, args) }
+            } catch (e: ApiException) {
+                return ApiResult.error(e)
             }
-        } else {
-            ApiResult.error(ApiErrorCode.DENIED, "permission denied: ${method.capability.label}")
+        val refused = asked.firstOrNull { !isAllowed(it, path) }
+        if (refused != null) {
+            return ApiResult.error(ApiErrorCode.DENIED, "permission denied: ${refused.label}")
         }
+        val followed = if (follow == null) null else capabilities.followed(callContext, path, args)
+        return if (followed == null) {
+            withContext(Dispatchers.IO) { capabilities.invokeApi(callContext, path, args) }
+        } else {
+            answerAfter(follow.asIntOrNull(), followed, path, args)
+        }
+    }
+
+    /** By an earlier answer of the user, or by the one they give now. */
+    private suspend fun isAllowed(capability: Capability, path: String): Boolean {
+        val canAsk = permissions != null || permissionHandler != null
+        return !canAsk ||
+            permissions?.check(manifest.id, capability) == true ||
+            requestGrant(capability, path)
     }
 
     /**

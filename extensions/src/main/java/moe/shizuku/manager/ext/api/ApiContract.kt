@@ -11,9 +11,18 @@ data class ApiMethod(
     val gate: Gate,
     /** Whether `kiri.follow` takes it. */
     val isFollowed: Boolean = false,
-    /** Capabilities that are as good as [capability] for it. */
+    /** Other capabilities that open it. */
     val alternatives: List<Capability> = emptyList(),
+    /** What more than one capability means for a call. */
+    val needs: Needs = Needs.ANY,
 ) {
+    enum class Needs {
+        /** Each of them is as good as the others. */
+        ANY,
+        /** The call's arguments say which of them it needs, maybe all: the host tells. */
+        BY_ARGUMENTS,
+    }
+
     enum class Gate {
         /** The manifest's declaration is enough. */
         DECLARED,
@@ -25,8 +34,11 @@ data class ApiMethod(
         require(gate == Gate.DECLARED || capability.risk != RiskLevel.STANDARD) {
             "$path cannot prompt: '${capability.id}' has the standard risk"
         }
-        require(gate == Gate.DECLARED || alternatives.isEmpty()) {
+        require(gate == Gate.DECLARED || alternatives.isEmpty() || needs == Needs.BY_ARGUMENTS) {
             "$path must ask for one capability"
+        }
+        require(needs == Needs.ANY || alternatives.isNotEmpty()) {
+            "$path has one capability, whatever its arguments"
         }
     }
 
@@ -90,7 +102,19 @@ object ApiContract {
                     prompted("set_mode", "set_modes", "set_blocked")
                 },
                 namespace("apps", Capability.APPS_READ) {
-                    declared("installed", "copies", "launchable")
+                    declared("installed", "copies", "launchable", "background", "open_settings")
+                },
+                namespace("apps", Capability.APPS_MANAGE) {
+                    val others = listOf(Capability.APPS_MANAGE_KIRIZUKU)
+                    byArguments(
+                        others,
+                        ApiMethod.Gate.PROMPTED,
+                        "set_frozen",
+                        "set_background_limit",
+                        "set_battery_exempt",
+                        "restore",
+                    )
+                    byArguments(others, ApiMethod.Gate.DECLARED, "uninstall")
                 },
                 namespace("autostart", Capability.APPOPS) {
                     declared("status")
@@ -253,6 +277,19 @@ object ApiContract {
         fun declaredByAny(others: List<Capability>, vararg names: String) {
             names.mapTo(methods) {
                 ApiMethod(namespace, it, capability, ApiMethod.Gate.DECLARED, alternatives = others)
+            }
+        }
+
+        fun byArguments(others: List<Capability>, gate: ApiMethod.Gate, vararg names: String) {
+            names.mapTo(methods) {
+                ApiMethod(
+                    namespace,
+                    it,
+                    capability,
+                    gate,
+                    alternatives = others,
+                    needs = ApiMethod.Needs.BY_ARGUMENTS,
+                )
             }
         }
 

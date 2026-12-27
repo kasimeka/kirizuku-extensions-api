@@ -576,6 +576,10 @@ local API_ENUMS = {
     target_kind = { "activity", "broadcast" },
   },
   appops = { mode = { "default", "allow", "ignore", "deny" } },
+  apps = {
+    background_limit = { "active", "working_set", "frequent", "rare", "restricted", "never" },
+    freeze_how = { "suspend", "disable" },
+  },
   display = { override = { "size", "density", "min_refresh", "max_refresh" } },
   files = {
     archive_format = { "zip", "tar", "tar_gz" },
@@ -617,6 +621,8 @@ local SERVER_EVENTS = { "starting", "started", "start_failed", "stopping", "stop
 local API_ENUM_ARGS = {
   ["activities.targets"] = { kind = "target_kind" },
   ["appops.set_mode"] = { mode = "mode" },
+  ["apps.set_background_limit"] = { limit = "background_limit" },
+  ["apps.set_frozen"] = { how = "freeze_how" },
   ["display.reset"] = { override = "override" },
   ["files.list"] = { sort = "sort", order = "order" },
   ["files.names"] = { sort = "sort", order = "order" },

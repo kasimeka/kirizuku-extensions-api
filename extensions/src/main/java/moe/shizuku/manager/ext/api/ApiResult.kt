@@ -48,6 +48,9 @@ object ApiResult {
 
     fun error(code: ApiErrorCode, message: String): LuaValue = error(code, message, holder = null)
 
+    fun error(refusal: ApiException): LuaValue =
+        error(refusal.code, refusal.message, (refusal as? InUseException)?.holder)
+
     @PublishedApi
     internal fun error(code: ApiErrorCode, message: String, holder: String?): LuaValue =
         record(
@@ -66,10 +69,8 @@ object ApiResult {
     inline fun of(call: () -> LuaValue): LuaValue =
         try {
             ok(call())
-        } catch (e: InUseException) {
-            error(e.code, e.message, e.holder)
         } catch (e: ApiException) {
-            error(e.code, e.message)
+            error(e)
         } catch (e: FileNotFoundException) {
             error(ApiErrorCode.NOT_FOUND, e.message ?: "not found")
         } catch (e: Exception) {

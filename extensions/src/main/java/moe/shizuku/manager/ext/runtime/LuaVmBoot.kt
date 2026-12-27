@@ -2,9 +2,10 @@ package moe.shizuku.manager.ext.runtime
 
 import moe.shizuku.manager.ext.api.ApiContract
 import moe.shizuku.manager.ext.api.ApiErrorCode
-import moe.shizuku.manager.ext.api.ApiMethod
+import moe.shizuku.manager.ext.api.ApiException
 import moe.shizuku.manager.ext.api.ApiResult
 import moe.shizuku.manager.ext.cap.CallContext
+import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.cap.CapabilityRegistry
 import moe.shizuku.manager.ext.cap.CoreFunctions
 import moe.shizuku.manager.ext.cap.ExtensionPermissions
@@ -34,14 +35,14 @@ internal object LuaVmBoot {
                 moduleLoader(name) ?: throw IllegalArgumentException("module not found: $name")
             LuaValue.Str(source)
         } else if (slice == ApiContract.SLICE) {
-            val wanted = capabilities.apiMethod(callContext, method)
-            if (isGranted(wanted, callContext, permissions)) {
-                capabilities.invokeApi(callContext, method, args)
-            } else {
-                ApiResult.error(
-                    ApiErrorCode.DENIED,
-                    "permission required for '${wanted.capability.id}'$permissionHint",
-                )
+            val refusal = refusal(capabilities, callContext, permissions, method, args)
+            when (refusal) {
+                null -> capabilities.invokeApi(callContext, method, args)
+                else ->
+                    ApiResult.error(
+                        refusal.code,
+                        refusal.message + permissionHint.takeIf { refusal is Unasked }.orEmpty(),
+                    )
             }
         } else if (slice == CoreFunctions.SLICE) {
             capabilities.invokeCore(callContext, method, args)
@@ -50,15 +51,26 @@ internal object LuaVmBoot {
         }
     }
 
-    /** Whether the call needs no prompt, or no longer one. */
-    private fun isGranted(
-        method: ApiMethod,
+    /** Allowed by the manifest, but the user has yet to say so. */
+    private class Unasked(capability: Capability) :
+        ApiException(ApiErrorCode.DENIED, "permission required for '${capability.id}'")
+
+    /** Why the call cannot be made without asking the user; null when it can. */
+    private fun refusal(
+        capabilities: CapabilityRegistry,
         callContext: CallContext,
         permissions: ExtensionPermissions?,
-    ): Boolean =
-        method.gate == ApiMethod.Gate.DECLARED ||
-            permissions == null ||
-            permissions.check(callContext.extensionId, method.capability)
+        method: String,
+        args: LuaValue,
+    ): ApiException? =
+        try {
+            capabilities
+                .prompts(callContext, method, args)
+                .firstOrNull { permissions?.check(callContext.extensionId, it) == false }
+                ?.let(::Unasked)
+        } catch (e: ApiException) {
+            e
+        }
 
     fun boot(
         vm: LuaVm,

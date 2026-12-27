@@ -9,6 +9,7 @@ import moe.shizuku.manager.ext.api.ApiFollower
 import moe.shizuku.manager.ext.api.ApiHandler
 import moe.shizuku.manager.ext.api.ApiMethod
 import moe.shizuku.manager.ext.api.ApiNamespace
+import moe.shizuku.manager.ext.api.ApiNeeds
 import moe.shizuku.manager.ext.api.ApiResult
 import moe.shizuku.manager.ext.api.Followed
 import moe.shizuku.manager.ext.api.refuse
@@ -42,6 +43,21 @@ class CapabilityRegistry(
         }
     }
 
+    private val needs: Map<String, ApiNeeds> = buildMap {
+        for (namespace in namespaces) {
+            for (name in namespace.handlers.keys) {
+                val path = "${namespace.name}.$name"
+                val needed = namespace.needs[name]
+                val byArguments =
+                    ApiContract.methods.getValue(path).needs == ApiMethod.Needs.BY_ARGUMENTS
+                require((needed != null) == byArguments) {
+                    "kiri.$path depends on its arguments on one side only"
+                }
+                if (needed != null) put(path, needed)
+            }
+        }
+    }
+
     /** The public functions this host answers. */
     val apiPaths: Set<String>
         get() = handlers.keys
@@ -62,6 +78,39 @@ class CapabilityRegistry(
             )
         }
         return method
+    }
+
+    /**
+     * What the user has to have allowed before this call is made: nothing for one whose declaration
+     * is enough. Throws [ApiException] for a call that this extension cannot make with these
+     * arguments, whatever the user says.
+     */
+    fun prompts(ctx: CallContext, path: String, args: LuaValue): Set<Capability> {
+        val method = apiMethod(ctx, path)
+        val needed =
+            when (method.needs) {
+                ApiMethod.Needs.ANY -> setOf(method.capability)
+                ApiMethod.Needs.BY_ARGUMENTS -> neededNow(ctx, path, args)
+            }
+        return when (method.gate) {
+            ApiMethod.Gate.DECLARED -> emptySet()
+            ApiMethod.Gate.PROMPTED -> needed
+        }
+    }
+
+    private fun neededNow(ctx: CallContext, path: String, args: LuaValue): Set<Capability> {
+        val needed = needs[path] ?: return emptySet()
+        val capabilities = call(ctx, path, args).needed()
+        val undeclared = capabilities - ctx.granted
+        if (undeclared.isNotEmpty()) {
+            refuse(
+                ApiErrorCode.DENIED,
+                "for these apps kiri.$path needs " +
+                    undeclared.joinToString(" and ") { "'${it.id}'" } +
+                    " in the manifest's capabilities",
+            )
+        }
+        return capabilities
     }
 
     /** What the call reads from; null when it cannot be followed or there is no such thing. */
@@ -85,9 +134,13 @@ class CapabilityRegistry(
             val handler =
                 handlers[path]
                     ?: refuse(ApiErrorCode.UNSUPPORTED, "this app does not have kiri.$path")
-            val fields =
-                ApiArgs.parse(args) ?: refuse(ApiErrorCode.INVALID, "kiri.$path takes one table")
-            ApiCall(ctx, fields).handler()
+            call(ctx, path, args).handler()
         }
+    }
+
+    private fun call(ctx: CallContext, path: String, args: LuaValue): ApiCall {
+        val fields =
+            ApiArgs.parse(args) ?: refuse(ApiErrorCode.INVALID, "kiri.$path takes one table")
+        return ApiCall(ctx, fields)
     }
 }

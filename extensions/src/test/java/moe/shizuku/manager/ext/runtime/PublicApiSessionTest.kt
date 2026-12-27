@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import moe.shizuku.manager.ext.api.ApiNamespace
+import moe.shizuku.manager.ext.api.ApiNeeds
 import moe.shizuku.manager.ext.api.Changes
 import moe.shizuku.manager.ext.api.Followed
 import moe.shizuku.manager.ext.api.apiNamespace
@@ -43,6 +44,28 @@ class PublicApiSessionTest {
             }
             on("mkdir") {
                 called += "mkdir"
+                LuaValue.Nil
+            }
+        }
+
+    /** Frozen under the permission that the first letter of the package name stands for. */
+    private val apps: ApiNamespace =
+        apiNamespace("apps") {
+            val needed: ApiNeeds = {
+                args
+                    .texts("apps", 4)
+                    .map {
+                        if (it.startsWith("k")) Capability.APPS_MANAGE_KIRIZUKU
+                        else Capability.APPS_MANAGE
+                    }
+                    .toSet()
+            }
+            onNeeding("set_frozen", needed) {
+                called += "set_frozen"
+                LuaValue.Nil
+            }
+            onNeeding("uninstall", needed) {
+                called += "uninstall"
                 LuaValue.Nil
             }
         }
@@ -91,7 +114,7 @@ class PublicApiSessionTest {
                 preludeSource = File("src/main/assets/extensions/_prelude.lua").readText(),
                 entrySource = entry,
                 moduleLoader = { null },
-                capabilities = CapabilityRegistry({ _, _, _ -> LuaValue.Nil }, listOf(files)),
+                capabilities = CapabilityRegistry({ _, _, _ -> LuaValue.Nil }, listOf(files, apps)),
                 pickerHandler = { listOf("content://picked") },
                 permissionHandler = {
                     asked += it.capability
@@ -177,6 +200,48 @@ class PublicApiSessionTest {
         assertTrue(answer, "needs 'files.write'" in answer)
         assertEquals(emptyList<Capability>(), asked)
         assertEquals(emptyList<String>(), called)
+    }
+
+    private val bothKinds = setOf(Capability.APPS_MANAGE, Capability.APPS_MANAGE_KIRIZUKU)
+
+    @Test
+    fun `a call asks for the permission that its app needs and for no other`() {
+        val body = """return kiri.apps.set_frozen({ apps = { "k" } }).ok"""
+        assertEquals("true", run(body, capabilities = bothKinds))
+        assertEquals(listOf(Capability.APPS_MANAGE_KIRIZUKU), asked)
+        assertEquals(listOf("set_frozen"), called)
+    }
+
+    @Test
+    fun `a call with both kinds of apps asks for both permissions`() {
+        val body = """return kiri.apps.set_frozen({ apps = { "a", "k" } }).ok"""
+        assertEquals("true", run(body, capabilities = bothKinds))
+        assertEquals(bothKinds, asked.toSet())
+    }
+
+    @Test
+    fun `a call with both kinds of apps does nothing when only one of them is declared`() {
+        for (declared in bothKinds) {
+            val body =
+                """
+                local a = kiri.apps.set_frozen({ apps = { "a", "k" } })
+                local b = kiri.apps.uninstall({ apps = { "a", "k" } })
+                return a.error.code .. " " .. b.error.code .. " " .. b.error.message
+                """
+            val answer = run(body, capabilities = setOf(declared))
+            val missing = (bothKinds - declared).single()
+            assertTrue(answer, answer.startsWith("denied denied") && "'${missing.id}'" in answer)
+            assertTrue(answer, "'${declared.id}'" !in answer)
+        }
+        assertEquals(emptyList<Capability>(), asked)
+        assertEquals(emptyList<String>(), called)
+    }
+
+    @Test
+    fun `a call that shows its own review does not ask before it`() {
+        val body = """return kiri.apps.uninstall({ apps = { "a" } }).ok"""
+        assertEquals("true", run(body, capabilities = setOf(Capability.APPS_MANAGE)))
+        assertEquals(emptyList<Capability>(), asked)
     }
 
     @Test
