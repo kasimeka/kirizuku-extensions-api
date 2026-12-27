@@ -28,12 +28,35 @@ sealed interface ExtensionSource {
     data class User(val directory: File) : ExtensionSource
 }
 
+/** What an extension is updated from. */
+sealed interface ExtensionTrack {
+    data object Releases : ExtensionTrack
+
+    /**
+     * The code on the repository's default branch, as of [commit]. [revision] is of the extension's
+     * own files, which most commits to a repository of several leave alone.
+     */
+    data class Head(val commit: String, val revision: String) : ExtensionTrack {
+        internal fun encoded(): String = "$commit $revision"
+
+        internal companion object {
+            fun decoded(raw: String): Head? =
+                raw.split(' ')
+                    .takeIf { it.size == 2 }
+                    ?.let { (commit, revision) ->
+                        Head(commit, revision)
+                    }
+        }
+    }
+}
+
 data class InstalledExtension(
     val manifest: ExtensionManifest,
     val source: ExtensionSource,
     val enabled: Boolean,
     val hidden: Boolean = false,
     val sourceRepo: String? = null,
+    val track: ExtensionTrack = ExtensionTrack.Releases,
 ) {
     val builtIn: Boolean
         get() = source is ExtensionSource.BuiltIn
@@ -102,6 +125,7 @@ class ExtensionStore(
                             enabled = false,
                             hidden = if (hiddenPref) hidden else !cached.defaultInstalled,
                             sourceRepo = repo,
+                            track = trackOf(id),
                         )
                     }
                 }
@@ -118,6 +142,7 @@ class ExtensionStore(
                             enabled = resolvedEnabled,
                             hidden = resolvedHidden,
                             sourceRepo = repo,
+                            track = trackOf(id),
                         )
                     }
                     is ManifestResult.Err -> {
@@ -151,6 +176,7 @@ class ExtensionStore(
                             enabled = false,
                             hidden = hidden,
                             sourceRepo = repo,
+                            track = trackOf(dirId),
                         )
                     }
                 }
@@ -166,6 +192,7 @@ class ExtensionStore(
                             sourceRepo =
                                 prefs.getString(repoKey(id), null)?.let { currentRepo(id, it) }
                                     ?: repo,
+                            track = trackOf(id),
                         )
                     }
                     is ManifestResult.Err -> null
@@ -179,6 +206,10 @@ class ExtensionStore(
      * version always wins (whether bundled in the APK or downloaded from GitHub).
      */
     fun listEffective(): List<InstalledExtension> = newestOf(listBuiltIn(), listUser())
+
+    private fun trackOf(id: String): ExtensionTrack =
+        prefs.getString(headKey(id), null)?.let(ExtensionTrack.Head::decoded)
+            ?: ExtensionTrack.Releases
 
     fun isEnabled(id: ExtensionId): Boolean = prefs.getBoolean(enabledKey(id.value), true)
 
@@ -240,6 +271,7 @@ class ExtensionStore(
         bytes: ByteArray,
         fileName: String,
         sourceRepo: String? = null,
+        track: ExtensionTrack = ExtensionTrack.Releases,
     ): InstallResult {
         if (bytes.size > ARCHIVE_BYTES_MAX) {
             return InstallResult.Err("package exceeds $ARCHIVE_MIB_MAX MB limit")
@@ -286,6 +318,11 @@ class ExtensionStore(
                     if (!sourceRepo.isNullOrBlank()) {
                         putString(repoKey(manifest.id.value), sourceRepo)
                     }
+                    when (track) {
+                        ExtensionTrack.Releases -> remove(headKey(manifest.id.value))
+                        is ExtensionTrack.Head ->
+                            putString(headKey(manifest.id.value), track.encoded())
+                    }
                 }
                 cacheManifest(userMetaKey(manifest.id.value), manifest, manifestSrc)
                 logger.log(ExtensionLogEvent.INSTALLED, manifest.id.value)
@@ -320,6 +357,7 @@ class ExtensionStore(
                 remove(hiddenKey(id.value))
                 remove(userMetaKey(id.value))
                 remove(repoKey(id.value))
+                remove(headKey(id.value))
             }
             logger.log(ExtensionLogEvent.REMOVED, id.value)
         }
@@ -360,6 +398,8 @@ class ExtensionStore(
 
     private fun repoKey(id: String): String = "repo_$id"
 
+    private fun headKey(id: String): String = "head_$id"
+
     companion object {
         const val OFFICIAL_REPO = "kasimeka/kirizuku-extensions"
 
@@ -383,7 +423,10 @@ class ExtensionStore(
             if (recorded.equals(OFFICIAL_REPO, ignoreCase = true)) OWN_REPOS[id] ?: recorded
             else recorded
 
-        /** One per extension: the newest version, and of two alike the built-in one. */
+        /**
+         * One per extension: the newest version, and of two alike the built-in one, unless the user
+         * follows the code between two versions.
+         */
         internal fun newestOf(
             builtIn: List<InstalledExtension>,
             user: List<InstalledExtension>,
@@ -391,10 +434,14 @@ class ExtensionStore(
             val merged = builtIn.associateByTo(LinkedHashMap()) { it.manifest.id.value }
             user.forEach { ext ->
                 val existing = merged[ext.manifest.id.value]
-                if (
-                    existing == null ||
-                        isNewerVersion(ext.manifest.version, existing.manifest.version)
-                ) {
+                val wins =
+                    when {
+                        existing == null -> true
+                        ext.track is ExtensionTrack.Head ->
+                            !isNewerVersion(existing.manifest.version, ext.manifest.version)
+                        else -> isNewerVersion(ext.manifest.version, existing.manifest.version)
+                    }
+                if (wins) {
                     merged[ext.manifest.id.value] = ext
                 }
             }

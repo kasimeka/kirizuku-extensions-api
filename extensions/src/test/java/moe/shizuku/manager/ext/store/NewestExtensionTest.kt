@@ -79,4 +79,12 @@ class NewestExtensionTest {
             )
         )
     }
+
+    @Test
+    fun `code from HEAD is used over the same version in the app, until the app has a newer one`() {
+        fun head(version: String) =
+            downloaded(version).copy(track = ExtensionTrack.Head("c0ffee", "beef"))
+        checkWins(head("2.1.0"), builtIn("2.1.0"), head("2.1.0"))
+        checkWins(builtIn("2.2.0"), builtIn("2.2.0"), head("2.1.0"))
+    }
 }

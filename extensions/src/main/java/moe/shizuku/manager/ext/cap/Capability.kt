@@ -255,8 +255,8 @@ data class Capability(
                 Capability(
                     "app",
                     RiskLevel.ELEVATED,
-                    "App of its own",
-                    "Install an app with its own icon that opens files with this extension",
+                    "App icon and “Open with”",
+                    "Add this extension to your apps and to “Open with”",
                 )
             )
         val SWITCH =
