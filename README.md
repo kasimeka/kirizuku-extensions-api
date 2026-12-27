@@ -9,7 +9,7 @@ Standalone Android library module with **zero dependency on `:manager`**, Compos
 3. Implement `CoreFunctions` for the functions directly on `kiri` that only the app can do: `toast`, `clipboard_copy`, `shizuku_status`, `languages` (the user's language tags) and `plural_form` (the plural form of a count in a language), among others.
 4. Create an `ExtensionStore(context, logger, languages)` to discover built-in (`assets/extensions/<id>/`) and user-installed (`<filesDir>/extensions/<id>/`) extensions. Disabled modules serve metadata from cache without loading Lua or creating a VM. `languages` answers the user's language tags, the closest first, and the store names every extension in them.
 5. Create an `ExtensionPermissions(context)` instance to persist per-module grants (`Permanent`, `Timed`, `Once`, `Denied`). Functions marked `PROMPTED` in `ApiContract` ask for one.
-6. Run interactive extensions with `ExtensionSession(...)` and collect `StateFlow<UiScreenState>` (render `UiScreenNode` with your own UI layer), `pickerRequest`, `permissionRequest`, and `navRequest`.
+6. Run interactive extensions with `ExtensionSession(...)` and collect `StateFlow<UiScreenState>` (render `UiScreenNode` with your own UI layer; a `UiNode.AppList` is yours to load, filter and draw, and answers with `dispatchAppList`), `pickerRequest`, `permissionRequest`, and `navRequest`.
 7. Run headless hooks (`is_supported`, `is_active`, `switch_is_on`, `switch_apply`, `on_server_changed`, `on_shortcut`, `on_app_changed`, `on_setting_changed`) with `ExtensionHeadlessRunner`.
 8. Optionally inject an `ExtensionLogger` callback to forward `INSTALLED`, `REMOVED`, `LOAD_FAILED`, `RUNTIME_ERROR`, and `BUDGET_EXCEEDED` events into your app's telemetry.
 

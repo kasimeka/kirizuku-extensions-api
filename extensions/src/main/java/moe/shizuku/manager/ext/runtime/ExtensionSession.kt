@@ -31,6 +31,7 @@ import moe.shizuku.manager.ext.cap.ExtensionGrant
 import moe.shizuku.manager.ext.cap.ExtensionPermissions
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ExtensionManifest
+import moe.shizuku.manager.ext.ui.AppListEvent
 import moe.shizuku.manager.ext.ui.BackStep
 import moe.shizuku.manager.ext.ui.UiNodeParser
 import moe.shizuku.manager.ext.ui.UiScreenNode
@@ -227,6 +228,8 @@ class ExtensionSession(
             )
         )
     }
+
+    fun dispatchAppList(event: AppListEvent) = dispatch(event.lua())
 
     /** Whether the user picked the file at [uri], or this extension made it. */
     fun isPicked(uri: String): Boolean = uri in callContext.pickedUris

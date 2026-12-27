@@ -150,6 +150,31 @@
 ---@field offset integer
 ---@field limit integer
 
+--- An app in a `ui.app_list`, once the user has tapped, switched or picked it.
+---@class KiriAppListRow : KiriApp
+---@field label string
+---@field installed boolean
+
+--- A tap on a row of a `ui.app_list` that is `clickable`. `id` is the list's, as in the two events below.
+---@class KiriAppClickEvent
+---@field type "app_click"
+---@field id string
+---@field app KiriAppListRow
+
+--- The user wants the app in `state`. The row follows once the list's `apps` say so.
+---@class KiriAppSwitchEvent
+---@field type "app_switch"
+---@field id string
+---@field app KiriAppListRow
+---@field state string
+
+--- One of the list's `actions` for one app, from its row, or for all that the user picked.
+---@class KiriAppActionEvent
+---@field type "app_action"
+---@field id string
+---@field action string
+---@field apps KiriAppListRow[]
+
 ---@alias KiriEvent
 ---| KiriClickEvent
 ---| KiriLongClickEvent
@@ -162,6 +187,9 @@
 ---| KiriBackEvent
 ---| KiriWindowEvent
 ---| KiriResumeEvent
+---| KiriAppClickEvent
+---| KiriAppSwitchEvent
+---| KiriAppActionEvent
 
 ---@class KiriChoiceOption
 ---@field value string
@@ -198,6 +226,32 @@
 ---@field total integer Rows in the whole list.
 ---@field offset integer Rows before the first of `items`.
 ---@field items KiriUiNode[] At most 256 rows; the rest are asked for with `KiriWindowEvent`.
+
+---@class UiAppListState
+---@field id string
+---@field label string Its name in the filter, and at the end of the row when there is no switch.
+
+---@class UiAppListApp : KiriApp
+---@field state string? The id of one of the list's states. The first of them by default.
+---@field chips string[]? Up to 3 texts of up to 24 characters that tell the user more about the app. They are drawn and nothing else: no filter, search or event has them.
+
+---@class UiAppListAction
+---@field id string
+---@field label string
+---@field icon string?
+---@field uninstalled boolean? For uninstalled apps, such as Restore. An action is for installed ones by default.
+---@field on_row boolean? Also a button on each row that it is for.
+
+---@class UiAppListProps
+---@field id string At most 64 characters. The user's filter, sorting and search belong to it.
+---@field states UiAppListState[]? Up to 16. The first is that of every app that `apps` does not name.
+---@field switch boolean? A switch on each row, for a list with exactly two states: off, then on.
+---@field apps UiAppListApp[]? Up to 8192. Only those that are not in the first state or have chips.
+---@field actions UiAppListAction[]? Up to 6, for the apps that the user picks with a long press.
+---@field uninstalled boolean? Adds the apps that are gone for a user but still on the phone. They start out hidden.
+---@field clickable boolean? Whether a tap on a row sends `KiriAppClickEvent`. It flips the switch otherwise, if there is one.
+---@field enabled boolean? When false, nothing in the list can be changed.
+---@field loading boolean? While the extension does not know the states yet.
 
 ---@class UiErrorCardProps
 ---@field message string
@@ -407,6 +461,13 @@ function ui.list_item(props) end
 ---@param props table
 ---@return KiriUiNode
 function ui.app_row(props) end
+
+--- Every app of every user, which kirizuku loads, filters, sorts and lets the user search, pin and pick. The extension
+--- hears only of the apps that the user touches. For a screen's `body` or a tab's `content`, alone or in a column: the
+--- buttons for filter and sorting are in the screen's top bar, which gives way to the `actions` while apps are picked.
+---@param props UiAppListProps
+---@return KiriUiNode
+function ui.app_list(props) end
 
 ---@param props table
 ---@return KiriUiNode

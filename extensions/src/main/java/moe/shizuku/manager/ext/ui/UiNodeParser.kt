@@ -428,6 +428,7 @@ object UiNodeParser {
                     footer = m["footer"]?.let { parseNode(it, counter, depth + 1) },
                     onLongClickId = m["on_long_click_id"].asStrOrNull(),
                 )
+            "app_list" -> AppListParser.parse(m)
             "section_header" -> UiNode.SectionHeader(m["text"].asStrOrNull().orEmpty())
             "section_title" -> UiNode.SectionTitle(m["text"].asStrOrNull().orEmpty())
             "note" ->

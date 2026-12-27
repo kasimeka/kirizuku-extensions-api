@@ -332,6 +332,27 @@ local ui = {
   app_row = function(props)
     return make_node("app_row", props)
   end,
+  app_list = function(props)
+    require_id("app_list", props)
+    local states = props.states or {}
+    if props.switch and #states ~= 2 then
+      error("ui.app_list with a 'switch' requires two 'states', off and on", 2)
+    end
+    local known = {}
+    for _, state in ipairs(states) do
+      if type(state.id) ~= "string" then error("ui.app_list has a state without an 'id'", 2) end
+      known[state.id] = true
+    end
+    for _, app in ipairs(props.apps or {}) do
+      if type(app.package_name) ~= "string" or math.type(app.user_id) ~= "integer" then
+        error("ui.app_list has an app without 'package_name' and 'user_id'", 2)
+      end
+      if app.state ~= nil and not known[app.state] then
+        error("ui.app_list has an app in an unknown state '" .. tostring(app.state) .. "'", 2)
+      end
+    end
+    return make_node("app_list", props)
+  end,
   section_header = function(props)
     return make_node("section_header", props)
   end,

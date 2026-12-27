@@ -290,6 +290,24 @@ sealed interface UiNode {
         val onLongClickId: String? = null,
     ) : UiNode
 
+    /**
+     * Every app there is, loaded, filtered, searched and sorted by the host. [apps] are those the
+     * extension has something to say about.
+     */
+    data class AppList(
+        val id: String,
+        val states: AppListStates,
+        val apps: Map<AppListKey, AppListApp>,
+        val actions: List<AppListAction>,
+        /** Whether apps that are gone for a user but still on the phone are in it. */
+        val showsUninstalled: Boolean,
+        /** Whether the extension wants to hear of a tap on a row. */
+        val isClickable: Boolean,
+        val enabled: Boolean,
+        /** The extension does not know the states yet. */
+        val loading: Boolean,
+    ) : UiNode
+
     data class SectionHeader(val text: String) : UiNode
 
     data class SectionTitle(val text: String) : UiNode
