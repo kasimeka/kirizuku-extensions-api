@@ -21,7 +21,7 @@ class ExtensionStoreVersionTest {
     @Test
     fun `an extension that got its own repository is updated from there`() {
         assertEquals(
-            "kasimeka/kirizuku-files",
+            "kasimeka/kiri-files",
             ExtensionStore.currentRepo("files", "kasimeka/kirizuku-extensions"),
         )
         assertEquals(

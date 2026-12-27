@@ -367,7 +367,7 @@ class ExtensionStore(
          * The official extensions with a repository of their own, by id; [OFFICIAL_REPO] had them
          * before.
          */
-        val OWN_REPOS: Map<String, String> = mapOf("files" to "kasimeka/kirizuku-files")
+        val OWN_REPOS: Map<String, String> = mapOf("files" to "kasimeka/kiri-files")
 
         private const val PREFS_NAME = "lua_extensions"
         private const val EXTENSIONS_DIR = "extensions"
