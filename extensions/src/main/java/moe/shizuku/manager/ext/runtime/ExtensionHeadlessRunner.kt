@@ -9,9 +9,11 @@ import moe.shizuku.manager.ext.vm.LuaResult
 import moe.shizuku.manager.ext.vm.LuaValue
 import moe.shizuku.manager.ext.vm.LuaVm
 import moe.shizuku.manager.ext.vm.VmLimits
-import moe.shizuku.manager.ext.vm.asStrOrNull
 
-/** Runs short-lived headless extension hooks (`is_supported`, `is_active`, `switch_*`, `on_server_start`). */
+/**
+ * Runs short-lived headless extension hooks (`is_supported`, `is_active`, `switch_*`,
+ * `on_server_start`, `on_shortcut`).
+ */
 class ExtensionHeadlessRunner(
     private val preludeSource: String,
     private val capabilities: CapabilityRegistry,
@@ -50,7 +52,11 @@ class ExtensionHeadlessRunner(
                     } else {
                         ExtensionLogEvent.HOOK_FAILED
                     }
-                logger.log(event, manifest.id.value, ExtensionLogContext(detail = result.error.message, hook = hookName))
+                logger.log(
+                    event,
+                    manifest.id.value,
+                    ExtensionLogContext(detail = result.error.message, hook = hookName),
+                )
             }
             return result
         }

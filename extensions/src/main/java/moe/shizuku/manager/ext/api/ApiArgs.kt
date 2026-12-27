@@ -131,6 +131,13 @@ class ApiArgs private constructor(private val fields: Map<String, LuaValue>) {
             value.asStrOrNull()?.takeIf { it.length <= TEXT_LENGTH_MAX }
         }
 
+    /** At least one of [choices], each counted once. */
+    fun <T> choices(name: String, choices: Collection<T>, wire: (T) -> String): Set<T> =
+        nonEmptyList(name, choices.size, "of ${choices.joinToString { wire(it) }}") { value ->
+                choices.firstOrNull { wire(it) == value.asStrOrNull() }
+            }
+            .toSet()
+
     /** Absent means none. */
     fun ints(name: String, countMax: Int): List<Int> =
         optional(name, "up to $countMax whole numbers") { value ->

@@ -76,6 +76,19 @@ class ApiArgsTest {
     }
 
     @Test
+    fun `a list of choices has at least one, only known ones, and each once`() {
+        fun choices(vararg raw: String) =
+            args("events" to raw.asList().lua { it.lua() }).choices("events", listOf("a", "b")) {
+                it
+            }
+        checkInvalid { choices() }
+        checkInvalid { choices("c") }
+        checkInvalid { choices("a", "b", "a") }
+        assertEquals(setOf("a", "b"), choices("b", "a"))
+        assertEquals(setOf("a"), choices("a", "a"))
+    }
+
+    @Test
     fun `a list of paths has at least one, a bounded number, and only valid ones`() {
         fun paths(vararg raw: String) = args("paths" to raw.asList().lua { it.lua() })
         checkInvalid { paths().paths("paths") }

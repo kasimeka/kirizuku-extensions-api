@@ -268,6 +268,33 @@ data class Capability(
                     "Add this extension to your apps and to “Open with”",
                 )
             )
+        val SCREENSHOT =
+            register(
+                Capability(
+                    "screenshot",
+                    RiskLevel.ELEVATED,
+                    "Screenshots",
+                    "Take pictures of the screen and save them",
+                )
+            )
+        val SHORTCUTS =
+            register(
+                Capability(
+                    "shortcuts",
+                    RiskLevel.ELEVATED,
+                    "Button shortcuts",
+                    "Run when you press two buttons together",
+                )
+            )
+        val NOTIFICATIONS =
+            register(
+                Capability(
+                    "notifications",
+                    RiskLevel.STANDARD,
+                    "Notifications",
+                    "Show notifications under the extension's name",
+                )
+            )
         val SWITCH =
             register(
                 Capability(

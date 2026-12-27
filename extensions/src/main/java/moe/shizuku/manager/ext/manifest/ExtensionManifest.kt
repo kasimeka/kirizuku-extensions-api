@@ -18,6 +18,7 @@ data class ExtensionHooks(
     val isActive: Boolean = false,
     val switch: Boolean = false,
     val onServerStart: Boolean = false,
+    val onShortcut: Boolean = false,
 )
 
 data class ExtensionManifest(

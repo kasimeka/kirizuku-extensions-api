@@ -119,6 +119,7 @@ object ManifestLoader {
                 isActive = hooksMap["is_active"].asBoolOrNull() == true,
                 switch = hooksMap["switch"].asBoolOrNull() == true,
                 onServerStart = hooksMap["on_server_start"].asBoolOrNull() == true,
+                onShortcut = hooksMap["on_shortcut"].asBoolOrNull() == true,
             )
 
         val app =

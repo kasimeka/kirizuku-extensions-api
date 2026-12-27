@@ -576,12 +576,13 @@ local API_ENUMS = {
     },
   },
   power = { reboot_mode = { "normal", "recovery", "bootloader" } },
+  shortcuts = { event = { "power_volume_down", "volume_up_down" } },
   rotation = { mode = { "off", "auto", "portrait", "landscape" } },
   thermal = { mode = { "saver", "balanced", "performance", "fixed" } },
   wifi = { security = { "open", "owe", "wep", "wpa2", "wpa3" } },
 }
 
--- Which arguments of a function are members of an enum of its namespace.
+-- Which arguments of a function are members, or lists of members, of an enum of its namespace.
 local API_ENUM_ARGS = {
   ["activities.targets"] = { kind = "target_kind" },
   ["appops.set_mode"] = { mode = "mode" },
@@ -593,6 +594,7 @@ local API_ENUM_ARGS = {
   ["monet.apply_preset"] = { style = "style" },
   ["power.reboot"] = { mode = "reboot_mode" },
   ["rotation.set_mode"] = { mode = "mode" },
+  ["shortcuts.set"] = { events = "event" },
   ["thermal.set_mode"] = { mode = "mode" },
   ["wifi.connect"] = { security = "security" },
 }
@@ -603,21 +605,23 @@ local function api_function(path, enums, enum_args)
       error("kiri." .. path .. " takes one table of arguments", 2)
     end
     for field, enum_name in pairs(enum_args) do
-      local value = args and args[field]
-      if value ~= nil and not enums[enum_name].is(value) then
-        local allowed = table.concat(enums[enum_name].values(), ", ")
-        error(
-          "kiri."
-            .. path
-            .. ": '"
-            .. field
-            .. "' must be one of "
-            .. allowed
-            .. ", got '"
-            .. tostring(value)
-            .. "'",
-          2
-        )
+      local given = args and args[field]
+      for _, value in ipairs(type(given) == "table" and given or { given }) do
+        if not enums[enum_name].is(value) then
+          local allowed = table.concat(enums[enum_name].values(), ", ")
+          error(
+            "kiri."
+              .. path
+              .. ": '"
+              .. field
+              .. "' must be one of "
+              .. allowed
+              .. ", got '"
+              .. tostring(value)
+              .. "'",
+            2
+          )
+        end
       end
     end
     return kiri._ask(path, args or {})

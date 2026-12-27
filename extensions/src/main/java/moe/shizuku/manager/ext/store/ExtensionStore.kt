@@ -469,7 +469,8 @@ class ExtensionStore(
                             .put("isSupported", manifest.hooks.isSupported)
                             .put("isActive", manifest.hooks.isActive)
                             .put("switch", manifest.hooks.switch)
-                            .put("onServerStart", manifest.hooks.onServerStart),
+                            .put("onServerStart", manifest.hooks.onServerStart)
+                            .put("onShortcut", manifest.hooks.onShortcut),
                     )
                     .put("app", manifest.app?.toJson())
                     .put(
@@ -519,6 +520,7 @@ class ExtensionStore(
                                 isActive = hooksObj.optBoolean("isActive", false),
                                 switch = hooksObj.optBoolean("switch", false),
                                 onServerStart = hooksObj.optBoolean("onServerStart", false),
+                                onShortcut = hooksObj.optBoolean("onShortcut", false),
                             ),
                         hasUi = obj.optBoolean("hasUi", true),
                         defaultInstalled = obj.optBoolean("defaultInstalled", true),

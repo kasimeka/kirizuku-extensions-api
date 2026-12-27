@@ -131,6 +131,9 @@ object ApiContract {
                     declared("theme", "styles", "wallpaper_seed")
                     prompted("apply_preset", "apply_wallpaper")
                 },
+                namespace("notifications", Capability.NOTIFICATIONS) {
+                    declared("status", "show", "cancel")
+                },
                 namespace("pins", Capability.PINS) { declared("list", "toggle", "clear") },
                 namespace("power", Capability.POWER_ACTIONS) {
                     prompted("reboot", "shutdown", "screen_off")
@@ -145,9 +148,17 @@ object ApiContract {
                     declared("status")
                     prompted("set_enabled", "set_mode")
                 },
+                namespace("screenshot", Capability.SCREENSHOT) {
+                    declared("status")
+                    prompted("check", "take")
+                },
                 namespace("shell", Capability.SHELL) {
                     declared("open", "poll", "clear", "suggestions", "complete", "library")
                     prompted("run", "stop")
+                },
+                namespace("shortcuts", Capability.SHORTCUTS) {
+                    declared("status", "clear")
+                    prompted("set")
                 },
                 namespace("thermal", Capability.POWER_THERMAL) {
                     declared("telemetry")
