@@ -1,6 +1,6 @@
 [package]
 name = "lua"
-description = "Sandboxed Lua 5.4.9 VM and TLV codec for Kirizuku extensions, linked by AGP as libkirilua.so"
+description = "Sandboxed Lua 5.4.9 VM and TLV codec for kirizuku extensions, linked by AGP as libkirilua.so"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

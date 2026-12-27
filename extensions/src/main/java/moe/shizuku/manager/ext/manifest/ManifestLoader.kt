@@ -103,6 +103,12 @@ object ManifestLoader {
             return ManifestResult.Err("unsafe manifest.entry: $entry")
         }
 
+        val rawRepo = map["repo"]?.takeIf { it !is LuaValue.Nil }
+        val repo = rawRepo.asStrOrNull()?.let(RepoName::parse)
+        if (rawRepo != null && repo == null) {
+            return ManifestResult.Err("manifest.repo must be a GitHub repository, as 'owner/name'")
+        }
+
         val capabilities = parseCapabilities(map["capabilities"])
         val parsedCaps =
             when (capabilities) {
@@ -146,6 +152,7 @@ object ManifestLoader {
                 entry = entry,
                 capabilities = parsedCaps,
                 hooks = hooks,
+                repo = repo,
                 hasUi = hasUi,
                 defaultInstalled = defaultInstalled,
                 app = app,

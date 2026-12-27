@@ -36,6 +36,26 @@ class ManifestLoaderTest {
         assertTrue(manifest.hooks.switch)
     }
 
+    private fun withRepo(repo: String) =
+        ManifestLoader.load(
+            """return { id = "x", name = "Power", version = "1", api = 4, repo = $repo }"""
+        )
+
+    @Test
+    fun `names the repository that its updates come from, or none`() {
+        fun repoOf(repo: String) = (withRepo(repo) as ManifestResult.Ok).manifest.repo?.value
+        assertEquals("kasimeka/kiri-files", repoOf("\"kasimeka/kiri-files\""))
+        assertEquals(null, repoOf("nil"))
+    }
+
+    @Test
+    fun `a repository that is not one on GitHub is refused`() {
+        listOf("\"\"", "\"files\"", "\"a/b/c\"", "\"a/..\"", "\"https://github.com/a/b\"", "{}")
+            .forEach {
+                assertTrue("$it was taken", withRepo(it) is ManifestResult.Err)
+            }
+    }
+
     private fun translated(translations: String) =
         ManifestLoader.load(
             """return { id = "x", name = "Power", description = "Reboot", version = "1", api = 4, translations = $translations }"""
@@ -60,7 +80,7 @@ class ManifestLoaderTest {
                 "\"no\"",
                 """{ ["Chinese!"] = { name = "x" } }""",
                 """{ de = { name = "" } }""",
-                """{ de = { name = "Kirizuku" } }""",
+                """{ de = { name = "kirizuku" } }""",
             )
             .forEach { assertTrue(it, translated(it) is ManifestResult.Err) }
     }

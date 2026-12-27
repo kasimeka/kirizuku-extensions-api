@@ -66,7 +66,7 @@ class ExtensionAppTest {
     fun `no name is the host's own, however it is written`() {
         listOf(
                 "kirizuku",
-                "Kirizuku",
+                "kirizuku",
                 " KIRI-zuku ",
                 "k i r i z u k u",
                 "Kirizukú",
@@ -94,7 +94,7 @@ class ExtensionAppTest {
 
     @Test
     fun `a name that has the host's in it is fine`() {
-        assertEquals("Kirizuku Files", load(source("nil", name = "Kirizuku Files")).name)
+        assertEquals("kirizuku Files", load(source("nil", name = "kirizuku Files")).name)
     }
 
     @Test

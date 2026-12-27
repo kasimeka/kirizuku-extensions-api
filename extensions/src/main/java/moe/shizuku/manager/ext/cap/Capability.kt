@@ -11,7 +11,7 @@ enum class RiskLevel {
 /**
  * Capability slice an extension may declare in `manifest.lua`.
  *
- * All built-in Kirizuku capabilities are pre-registered in the companion object. Other Shizuku
+ * All built-in kirizuku capabilities are pre-registered in the companion object. Other Shizuku
  * managers embedding `:extensions` can register custom capabilities via [register].
  */
 data class Capability(
@@ -229,7 +229,7 @@ data class Capability(
                     "quicktiles",
                     RiskLevel.STANDARD,
                     "Quick Settings tiles",
-                    "Enable or disable Kirizuku Quick Settings tiles",
+                    "Enable or disable kirizuku Quick Settings tiles",
                 )
             )
         val SHELL =

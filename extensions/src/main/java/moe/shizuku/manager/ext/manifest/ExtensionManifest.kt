@@ -31,6 +31,8 @@ data class ExtensionManifest(
     val entry: String,
     val capabilities: Set<Capability>,
     val hooks: ExtensionHooks,
+    /** Where its updates come from; null for one that gets none. */
+    val repo: RepoName? = null,
     val hasUi: Boolean = true,
     val defaultInstalled: Boolean = true,
     /** Null for an extension that is only seen inside the app. */
