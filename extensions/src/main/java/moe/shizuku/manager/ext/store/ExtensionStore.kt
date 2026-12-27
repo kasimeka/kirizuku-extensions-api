@@ -303,6 +303,34 @@ class ExtensionStore(
         prefs.edit { putString(key, encodeManifest(manifest, src)) }
     }
 
+    /** Whether the user, or the app for them, ever turned it on or off. */
+    fun hasChoice(id: ExtensionId): Boolean = prefs.contains(enabledKey(id.value))
+
+    /**
+     * Moves what the user chose for the extensions [old] to [new], which has taken their place. It
+     * is on when any of them was, unless the user has chosen for it already. True when there was
+     * something to move.
+     */
+    fun replace(old: List<ExtensionId>, new: ExtensionId): Boolean {
+        val left = old.filter(::hasLeftovers)
+        if (left.isEmpty()) return false
+        if (!hasChoice(new)) {
+            val isOn = old.any { isEnabled(it) && !isHidden(it) }
+            prefs.edit {
+                putBoolean(enabledKey(new.value), isOn)
+                putBoolean(hiddenKey(new.value), old.all(::isHidden))
+            }
+        }
+        left.forEach {
+            val _ = uninstall(it)
+        }
+        return true
+    }
+
+    private fun hasLeftovers(id: ExtensionId): Boolean =
+        listOf(enabledKey(id.value), hiddenKey(id.value), headKey(id.value)).any(prefs::contains) ||
+            File(rootDir, id.value).exists()
+
     fun uninstall(id: ExtensionId): Boolean {
         val dir = File(rootDir, id.value)
         val removed = !dir.exists() || dir.deleteRecursively()
@@ -357,7 +385,12 @@ class ExtensionStore(
 
         /** Listed even when GitHub's search does not answer. */
         val OFFICIAL_REPOS: List<String> =
-            listOf(OFFICIAL_REPO, "kasimeka/kiri-files", "kasimeka/kiri-screenshot")
+            listOf(
+                OFFICIAL_REPO,
+                "kasimeka/kiri-app-manager",
+                "kasimeka/kiri-files",
+                "kasimeka/kiri-screenshot",
+            )
 
         private const val PREFS_NAME = "lua_extensions"
         private const val EXTENSIONS_DIR = "extensions"

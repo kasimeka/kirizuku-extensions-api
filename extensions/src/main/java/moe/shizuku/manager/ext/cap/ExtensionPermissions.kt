@@ -48,7 +48,8 @@ class ExtensionPermissions(
         val key = keyFor(extensionId, capability)
         when (grant) {
             ExtensionGrant.Permanent -> prefs.edit { putString(key, PERMANENT) }
-            is ExtensionGrant.Timed -> prefs.edit { putString(key, "$UNTIL_PREFIX${grant.expiresAtMs}") }
+            is ExtensionGrant.Timed ->
+                prefs.edit { putString(key, "$UNTIL_PREFIX${grant.expiresAtMs}") }
             ExtensionGrant.Once -> Unit
             ExtensionGrant.Denied -> prefs.edit { remove(key) }
         }
@@ -85,6 +86,30 @@ class ExtensionPermissions(
         if (keys.isEmpty()) return
         prefs.edit { keys.forEach(::remove) }
     }
+
+    /**
+     * Gives [new] what the user allowed [old], the longest where several had the same permission.
+     */
+    fun replace(old: List<ExtensionId>, new: ExtensionId) {
+        val moving = old.map(::listGrants).filter { it.isNotEmpty() }
+        if (moving.isEmpty()) return
+        val allowed = moving + listGrants(new)
+        val longest =
+            allowed
+                .flatMap { it.entries }
+                .groupBy({ it.key }, { it.value })
+                .mapValues { (_, grants) -> grants.maxBy(::expiresAtMs) }
+        longest.forEach { (capability, grant) -> record(new, capability, grant) }
+        old.forEach(::revokeAll)
+    }
+
+    private fun expiresAtMs(grant: ExtensionGrant): Long =
+        when (grant) {
+            ExtensionGrant.Permanent -> Long.MAX_VALUE
+            is ExtensionGrant.Timed -> grant.expiresAtMs
+            ExtensionGrant.Once,
+            ExtensionGrant.Denied -> 0
+        }
 
     private fun keyFor(extensionId: ExtensionId, capability: Capability): String =
         "${extensionId.value}:${capability.id}"

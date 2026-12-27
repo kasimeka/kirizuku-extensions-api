@@ -1,6 +1,5 @@
 package moe.shizuku.manager.ext.cap
 
-import android.content.SharedPreferences
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -14,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
+import moe.shizuku.manager.ext.FakeSharedPreferences
 import moe.shizuku.manager.ext.api.apiNamespace
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ManifestLoader
@@ -32,84 +32,6 @@ import org.junit.Test
 
 /** Hermetic tests for runtime extension permissions and Shizuku-style grant lifetimes. */
 class ExtensionPermissionsTest {
-
-    private class FakeSharedPreferences : SharedPreferences {
-        private val data = linkedMapOf<String, Any?>()
-
-        override fun getAll(): MutableMap<String, *> = data.toMutableMap()
-
-        override fun getString(key: String?, defValue: String?): String? =
-            data[key] as? String ?: defValue
-
-        override fun getStringSet(
-            key: String?,
-            defValues: MutableSet<String>?,
-        ): MutableSet<String>? = defValues
-
-        override fun getInt(key: String?, defValue: Int): Int = data[key] as? Int ?: defValue
-
-        override fun getLong(key: String?, defValue: Long): Long = data[key] as? Long ?: defValue
-
-        override fun getFloat(key: String?, defValue: Float): Float =
-            data[key] as? Float ?: defValue
-
-        override fun getBoolean(key: String?, defValue: Boolean): Boolean =
-            data[key] as? Boolean ?: defValue
-
-        override fun contains(key: String?): Boolean = data.containsKey(key)
-
-        override fun edit(): SharedPreferences.Editor =
-            object : SharedPreferences.Editor {
-                private val pending = linkedMapOf<String, Any?>()
-                private val removed = mutableSetOf<String>()
-                private var cleared = false
-
-                override fun putString(key: String?, value: String?) = apply {
-                    if (key != null) pending[key] = value
-                }
-
-                override fun putStringSet(key: String?, values: MutableSet<String>?) = this
-
-                override fun putInt(key: String?, value: Int) = apply {
-                    if (key != null) pending[key] = value
-                }
-
-                override fun putLong(key: String?, value: Long) = apply {
-                    if (key != null) pending[key] = value
-                }
-
-                override fun putFloat(key: String?, value: Float) = apply {
-                    if (key != null) pending[key] = value
-                }
-
-                override fun putBoolean(key: String?, value: Boolean) = apply {
-                    if (key != null) pending[key] = value
-                }
-
-                override fun remove(key: String?) = apply { if (key != null) removed.add(key) }
-
-                override fun clear() = apply { cleared = true }
-
-                override fun commit(): Boolean {
-                    apply()
-                    return true
-                }
-
-                override fun apply() {
-                    if (cleared) data.clear()
-                    removed.forEach { data.remove(it) }
-                    pending.forEach { (k, v) -> if (v == null) data.remove(k) else data[k] = v }
-                }
-            }
-
-        override fun registerOnSharedPreferenceChangeListener(
-            listener: SharedPreferences.OnSharedPreferenceChangeListener?
-        ) = Unit
-
-        override fun unregisterOnSharedPreferenceChangeListener(
-            listener: SharedPreferences.OnSharedPreferenceChangeListener?
-        ) = Unit
-    }
 
     @Test
     fun `permanent timed once denied and revoke respect fake clock`() {
@@ -404,5 +326,28 @@ class ExtensionPermissionsTest {
     private companion object {
         /** The first prompt comes with the VM's start. */
         const val PROMPTS_MS_MAX = 3_000L
+    }
+
+    @Test
+    fun `an extension that replaces others gets what they were allowed, the longest of each`() {
+        val prefs = FakeSharedPreferences()
+        val permissions = ExtensionPermissions(prefs) { 1_000 }
+        val (first, second, new) =
+            listOf("first", "second", "new").map { requireNotNull(ExtensionId.parse(it)) }
+        permissions.record(first, Capability.APPOPS, ExtensionGrant.Timed(2_000))
+        permissions.record(second, Capability.APPOPS, ExtensionGrant.Permanent)
+        permissions.record(second, Capability.FIREWALL, ExtensionGrant.Timed(3_000))
+
+        permissions.replace(listOf(first, second), new)
+
+        assertEquals(
+            mapOf(
+                Capability.APPOPS to ExtensionGrant.Permanent,
+                Capability.FIREWALL to ExtensionGrant.Timed(3_000),
+            ),
+            permissions.listGrants(new),
+        )
+        assertTrue(permissions.listGrants(first).isEmpty())
+        assertTrue(permissions.listGrants(second).isEmpty())
     }
 }
