@@ -24,9 +24,7 @@ local function make_enum(name, values)
   local members = {}
   for _, v in ipairs(values) do
     assert_string("enum '" .. name .. "' member", v, 3)
-    if set[v] then
-      error("enum '" .. name .. "' has duplicate member '" .. v .. "'", 3)
-    end
+    if set[v] then error("enum '" .. name .. "' has duplicate member '" .. v .. "'", 3) end
     set[v] = true
     members[v] = v
   end
@@ -66,7 +64,10 @@ end
 local function make_union(name, variants)
   assert_string("union name", name, 3)
   if type(variants) ~= "table" then
-    error("union '" .. name .. "' requires a table mapping variant names to required field arrays", 3)
+    error(
+      "union '" .. name .. "' requires a table mapping variant names to required field arrays",
+      3
+    )
   end
   local variant_names = {}
   local specs = {}
@@ -100,7 +101,12 @@ local function make_union(name, variants)
     constructors[vname] = function(fields)
       if #required > 0 and type(fields) ~= "table" then
         error(
-          "union '" .. name .. "." .. vname .. "' requires a table with fields: " .. table.concat(required, ", "),
+          "union '"
+            .. name
+            .. "."
+            .. vname
+            .. "' requires a table with fields: "
+            .. table.concat(required, ", "),
           2
         )
       end
@@ -112,7 +118,10 @@ local function make_union(name, variants)
       end
       for _, fname in ipairs(required) do
         if inst[fname] == nil then
-          error("union '" .. name .. "." .. vname .. "' is missing required field '" .. fname .. "'", 2)
+          error(
+            "union '" .. name .. "." .. vname .. "' is missing required field '" .. fname .. "'",
+            2
+          )
         end
       end
       return setmetatable(inst, instance_mt)
@@ -132,15 +141,14 @@ end
 local function match_union(value, cases)
   local mt = type(value) == "table" and getmetatable(value) or nil
   local umeta = mt and mt.__kiri_union or nil
-  if umeta == nil then
-    error("kiri.match expects a kiri.union value", 2)
-  end
-  if type(cases) ~= "table" then
-    error("kiri.match requires a table of case handlers", 2)
-  end
+  if umeta == nil then error("kiri.match expects a kiri.union value", 2) end
+  if type(cases) ~= "table" then error("kiri.match requires a table of case handlers", 2) end
   for _, vname in ipairs(umeta.variant_names) do
     if type(cases[vname]) ~= "function" then
-      error("non-exhaustive match on union '" .. umeta.name .. "': missing arm '" .. vname .. "'", 2)
+      error(
+        "non-exhaustive match on union '" .. umeta.name .. "': missing arm '" .. vname .. "'",
+        2
+      )
     end
   end
   for k in pairs(cases) do
@@ -153,18 +161,17 @@ end
 
 local function match_enum(enum_type, value, cases)
   local emeta = enum_meta(enum_type)
-  if emeta == nil then
-    error("kiri.match_enum expects a kiri.enum type as first argument", 2)
-  end
+  if emeta == nil then error("kiri.match_enum expects a kiri.enum type as first argument", 2) end
   if not emeta.set[value] then
     error("value '" .. tostring(value) .. "' is not a member of enum '" .. emeta.name .. "'", 2)
   end
-  if type(cases) ~= "table" then
-    error("kiri.match_enum requires a table of case handlers", 2)
-  end
+  if type(cases) ~= "table" then error("kiri.match_enum requires a table of case handlers", 2) end
   for _, member in ipairs(emeta.values) do
     if type(cases[member]) ~= "function" then
-      error("non-exhaustive match on enum '" .. emeta.name .. "': missing arm '" .. member .. "'", 2)
+      error(
+        "non-exhaustive match on enum '" .. emeta.name .. "': missing arm '" .. member .. "'",
+        2
+      )
     end
   end
   for k in pairs(cases) do
@@ -176,24 +183,16 @@ local function match_enum(enum_type, value, cases)
 end
 
 local function make_machine(spec)
-  if type(spec) ~= "table" then
-    error("kiri.machine requires a spec table", 2)
-  end
+  if type(spec) ~= "table" then error("kiri.machine requires a spec table", 2) end
   local states = spec.states
   local smt = type(states) == "table" and getmetatable(states) or nil
   local umeta = smt and smt.__kiri_union or nil
-  if umeta == nil then
-    error("kiri.machine.states must be a kiri.union", 2)
-  end
-  if type(spec.initial) ~= "function" then
-    error("kiri.machine.initial must be a function", 2)
-  end
+  if umeta == nil then error("kiri.machine.states must be a kiri.union", 2) end
+  if type(spec.initial) ~= "function" then error("kiri.machine.initial must be a function", 2) end
   if type(spec.transition) ~= "function" then
     error("kiri.machine.transition must be a function", 2)
   end
-  if type(spec.view) ~= "function" then
-    error("kiri.machine.view must be a function", 2)
-  end
+  if type(spec.view) ~= "function" then error("kiri.machine.view must be a function", 2) end
   local function check_state(st, where)
     if not states.is(st) then
       error("kiri.machine " .. where .. " must return a member of union '" .. umeta.name .. "'", 3)
@@ -202,9 +201,7 @@ local function make_machine(spec)
   end
   local ext = {}
   for k, v in pairs(spec) do
-    if k ~= "states" and k ~= "initial" and k ~= "transition" and k ~= "view" then
-      ext[k] = v
-    end
+    if k ~= "states" and k ~= "initial" and k ~= "transition" and k ~= "view" then ext[k] = v end
   end
   ext.init = function()
     return check_state(spec.initial(), "initial()")
@@ -212,9 +209,7 @@ local function make_machine(spec)
   ext.update = function(state, ev)
     check_state(state, "current state")
     local next_state = spec.transition(state, ev)
-    if next_state == nil then
-      return state
-    end
+    if next_state == nil then return state end
     return check_state(next_state, "transition()")
   end
   ext.view = function(state)
@@ -242,8 +237,10 @@ local ui_text_style = make_enum("UiTextStyle", {
   "label_medium",
   "label_small",
 })
-local ui_chip_emphasis = make_enum("ChipEmphasis", { "none", "soft", "warn", "system", "user", "hidden" })
-local ui_log_tone = make_enum("LogLineTone", { "default", "primary", "tertiary", "error", "muted", "crash" })
+local ui_chip_emphasis =
+  make_enum("ChipEmphasis", { "none", "soft", "warn", "system", "user", "hidden" })
+local ui_log_tone =
+  make_enum("LogLineTone", { "default", "primary", "tertiary", "error", "muted", "crash" })
 
 local function require_id(kind, props)
   if type(props) ~= "table" or type(props.id) ~= "string" or props.id == "" then
@@ -254,7 +251,18 @@ end
 local function require_enum_opt(kind, field, enum_type, value)
   if value ~= nil and not enum_type.is(value) then
     local emeta = enum_meta(enum_type)
-    error("ui." .. kind .. "." .. field .. " must be a valid " .. emeta.name .. ", got '" .. tostring(value) .. "'", 3)
+    error(
+      "ui."
+        .. kind
+        .. "."
+        .. field
+        .. " must be a valid "
+        .. emeta.name
+        .. ", got '"
+        .. tostring(value)
+        .. "'",
+      3
+    )
   end
 end
 
@@ -287,10 +295,12 @@ local ui = {
   end,
   paged_list = function(props)
     require_id("paged_list", props)
-    if type(props.items) ~= "table" then
-      error("ui.paged_list requires an 'items' table", 2)
-    end
-    if math.type(props.total) ~= "integer" or math.type(props.offset) ~= "integer" or props.offset < 0 then
+    if type(props.items) ~= "table" then error("ui.paged_list requires an 'items' table", 2) end
+    if
+      math.type(props.total) ~= "integer"
+      or math.type(props.offset) ~= "integer"
+      or props.offset < 0
+    then
       error("ui.paged_list requires integer 'total' and 'offset'", 2)
     end
     if props.offset + #props.items > props.total then
@@ -332,9 +342,7 @@ local ui = {
     return make_node("note", props)
   end,
   text = function(props)
-    if type(props) == "table" then
-      require_enum_opt("text", "style", ui_text_style, props.style)
-    end
+    if type(props) == "table" then require_enum_opt("text", "style", ui_text_style, props.style) end
     return make_node("text", props)
   end,
   button = function(props)
@@ -362,9 +370,7 @@ local ui = {
   end,
   dropdown = function(props)
     require_id("dropdown", props)
-    if type(props.options) ~= "table" then
-      error("ui.dropdown requires an 'options' table", 2)
-    end
+    if type(props.options) ~= "table" then error("ui.dropdown requires an 'options' table", 2) end
     return make_node("dropdown", props)
   end,
   filter_chip = function(props)
@@ -388,15 +394,11 @@ local ui = {
     return make_node("slider", props)
   end,
   progress = function(props)
-    if type(props) == "table" then
-      require_enum_opt("progress", "tone", ui_tone, props.tone)
-    end
+    if type(props) == "table" then require_enum_opt("progress", "tone", ui_tone, props.tone) end
     return make_node("progress", props)
   end,
   sparkline = function(props)
-    if type(props) == "table" then
-      require_enum_opt("sparkline", "tone", ui_tone, props.tone)
-    end
+    if type(props) == "table" then require_enum_opt("sparkline", "tone", ui_tone, props.tone) end
     return make_node("sparkline", props)
   end,
   grid = function(props)
@@ -474,9 +476,7 @@ local ui = {
   end,
   drawer = function(props)
     require_id("drawer", props)
-    if type(props.sections) ~= "table" then
-      error("ui.drawer requires a 'sections' table", 2)
-    end
+    if type(props.sections) ~= "table" then error("ui.drawer requires a 'sections' table", 2) end
     return make_node("drawer", props)
   end,
 }
@@ -485,12 +485,8 @@ kiri.ui = ui
 
 local function pump(co, ...)
   local ok, yielded = coroutine.resume(co, ...)
-  if not ok then
-    error(yielded, 0)
-  end
-  if coroutine.status(co) == "dead" then
-    return nil
-  end
+  if not ok then error(yielded, 0) end
+  if coroutine.status(co) == "dead" then return nil end
   if type(yielded) == "table" and yielded.__kiri_await then
     next_job_id = next_job_id + 1
     local job_id = next_job_id
@@ -514,9 +510,7 @@ end
 local queued_jobs = {}
 
 local function enqueue_job(job)
-  if job ~= nil then
-    queued_jobs[#queued_jobs + 1] = job
-  end
+  if job ~= nil then queued_jobs[#queued_jobs + 1] = job end
 end
 
 local function drain_jobs()
@@ -536,25 +530,19 @@ function kiri._core(method, args)
 end
 
 function kiri._core_await(method, args)
-  if not in_spawned() then
-    return host_call("core", method, args)
-  end
-  local ok, value = coroutine.yield({ __kiri_await = true, slice = "core", method = method, args = args })
-  if not ok then
-    error(value, 2)
-  end
+  if not in_spawned() then return host_call("core", method, args) end
+  local ok, value =
+    coroutine.yield { __kiri_await = true, slice = "core", method = method, args = args }
+  if not ok then error(value, 2) end
   return value
 end
 
 -- `kiri._ask` carries every call of the public API; the test library puts its own in its place.
 function kiri._ask(path, args)
-  if not in_spawned() then
-    return host_call("api", path, args)
-  end
-  local ok, value = coroutine.yield({ __kiri_await = true, slice = "api", method = path, args = args })
-  if not ok then
-    error(value, 0)
-  end
+  if not in_spawned() then return host_call("api", path, args) end
+  local ok, value =
+    coroutine.yield { __kiri_await = true, slice = "api", method = path, args = args }
+  if not ok then error(value, 0) end
   return value
 end
 
@@ -619,7 +607,15 @@ local function api_function(path, enums, enum_args)
       if value ~= nil and not enums[enum_name].is(value) then
         local allowed = table.concat(enums[enum_name].values(), ", ")
         error(
-          "kiri." .. path .. ": '" .. field .. "' must be one of " .. allowed .. ", got '" .. tostring(value) .. "'",
+          "kiri."
+            .. path
+            .. ": '"
+            .. field
+            .. "' must be one of "
+            .. allowed
+            .. ", got '"
+            .. tostring(value)
+            .. "'",
           2
         )
       end
@@ -651,9 +647,7 @@ function kiri._install_api(paths)
 
   function kiri.value(result, fallback)
     check_result("kiri.value", result)
-    if result.ok then
-      return result.value
-    end
+    if result.ok then return result.value end
     return fallback
   end
 
@@ -667,16 +661,12 @@ function kiri._install_api(paths)
       wanted.offset = #items
       local result = list(wanted)
       check_result("kiri.collect", result)
-      if not result.ok then
-        return result
-      end
+      if not result.ok then return result end
       local page = result.value
       for _, item in ipairs(page.items) do
         items[#items + 1] = item
       end
-      if #page.items == 0 or #items >= page.total then
-        break
-      end
+      if #page.items == 0 or #items >= page.total then break end
     end
     return { ok = true, value = items }
   end
@@ -703,9 +693,7 @@ function kiri.strings(fallback, languages)
   local function find(key)
     for _, language in ipairs(kiri._core("languages")) do
       local text = languages[language] and languages[language][key]
-      if text ~= nil then
-        return text, language
-      end
+      if text ~= nil then return text, language end
     end
     return languages[fallback][key], fallback
   end
@@ -718,9 +706,7 @@ function kiri.strings(fallback, languages)
       end
       text = text[kiri._core("plural_form", { language = language, count = args[1] })] or text.other
     end
-    if type(text) ~= "string" then
-      error("there is no text '" .. tostring(key) .. "'", 2)
-    end
+    if type(text) ~= "string" then error("there is no text '" .. tostring(key) .. "'", 2) end
     return (
       string.gsub(text, "{(%d+)}", function(index)
         local arg = args[tonumber(index)]
@@ -732,9 +718,7 @@ end
 
 -- Only the session can navigate, so a call from `update` gets a coroutine of its own.
 local function navigate(method, args)
-  if in_spawned() then
-    return kiri._core_await(method, args)
-  end
+  if in_spawned() then return kiri._core_await(method, args) end
   kiri.spawn(function()
     kiri._core_await(method, args)
   end)
@@ -798,12 +782,12 @@ end
 
 function kiri._mount()
   if current_ext == nil then
-    return { view = ui.error_card({ message = "extension did not return a table" }), jobs = {} }
+    return { view = ui.error_card { message = "extension did not return a table" }, jobs = {} }
   end
   local initial = current_ext.init and current_ext.init() or {}
   current_state = initial
   state_dirty = false
-  local view = current_ext.view and current_ext.view(current_state) or ui.screen({})
+  local view = current_ext.view and current_ext.view(current_state) or ui.screen {}
   return {
     view = view,
     jobs = drain_jobs(),
@@ -812,16 +796,14 @@ end
 
 function kiri._dispatch(event)
   if current_ext == nil then
-    return { view = ui.error_card({ message = "extension not mounted" }), jobs = {} }
+    return { view = ui.error_card { message = "extension not mounted" }, jobs = {} }
   end
   if current_ext.update then
     local next_state = current_ext.update(current_state, event)
-    if next_state ~= nil then
-      current_state = next_state
-    end
+    if next_state ~= nil then current_state = next_state end
   end
   state_dirty = false
-  local view = current_ext.view and current_ext.view(current_state) or ui.screen({})
+  local view = current_ext.view and current_ext.view(current_state) or ui.screen {}
   return {
     view = view,
     jobs = drain_jobs(),
@@ -855,12 +837,8 @@ function kiri._resume(payload)
 end
 
 function kiri._hook(payload)
-  if current_ext == nil then
-    return nil
-  end
+  if current_ext == nil then return nil end
   local hook = current_ext[payload.name]
-  if type(hook) ~= "function" then
-    return nil
-  end
+  if type(hook) ~= "function" then return nil end
   return hook(payload.arg)
 end

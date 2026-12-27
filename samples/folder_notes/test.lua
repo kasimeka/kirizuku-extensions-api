@@ -8,11 +8,11 @@ local function folder(t, calls, overrides)
     elseif name == "get" then
       return "/notes"
     elseif name == "list" then
-      return t.page({
+      return t.page {
         { name = "a.txt", ext = "txt", directory = false },
         { name = "photo.png", ext = "png", directory = false },
         { name = "old.txt", ext = "txt", directory = true },
-      })
+      }
     elseif name == "read_text" then
       return "hello"
     end
@@ -62,8 +62,22 @@ return {
   ["a backup replaces the last one and is followed to its end"] = function(t)
     local calls = {}
     local states = {
-      { state = "running", op = "archive", done_count = 0, total_count = 1, bytes_done = 0, current_name = "a.txt" },
-      { state = "conflict", op = "archive", source = "", target = "", kind = "file_on_file", can_merge = false },
+      {
+        state = "running",
+        op = "archive",
+        done_count = 0,
+        total_count = 1,
+        bytes_done = 0,
+        current_name = "a.txt",
+      },
+      {
+        state = "conflict",
+        op = "archive",
+        source = "",
+        target = "",
+        kind = "file_on_file",
+        can_merge = false,
+      },
       { state = "done", op = "archive", changed_count = 1, skipped_count = 0 },
     }
     local job = {
