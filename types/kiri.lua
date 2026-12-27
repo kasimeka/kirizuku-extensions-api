@@ -1297,6 +1297,8 @@ function ui.drawer(props) end
 ---@field text string?
 ---@field image_uri string? A picture this extension took or the user picked.
 ---@field open_uri string? What a tap opens: a picture this extension took or a file the user picked.
+---@field share_uri string? What the Share button hands to another app, likewise.
+---@field edit_uri string? What the Edit button opens in an editor, which may write to it, likewise.
 
 ---@class KiriScreenshotStatus
 ---@field shizuku_running boolean
