@@ -1,5 +1,6 @@
 package moe.shizuku.manager.ext.manifest
 
+import moe.shizuku.manager.ext.api.PackageName
 import moe.shizuku.manager.ext.cap.Capability
 
 @JvmInline
@@ -19,6 +20,7 @@ data class ExtensionHooks(
     val switch: Boolean = false,
     val onServerStart: Boolean = false,
     val onShortcut: Boolean = false,
+    val onAppChanged: Boolean = false,
 )
 
 data class ExtensionManifest(
@@ -37,6 +39,8 @@ data class ExtensionManifest(
     val defaultInstalled: Boolean = true,
     /** Null for an extension that is only seen inside the app. */
     val app: ExtensionApp? = null,
+    /** The apps that [Capability.FOREGROUND] is for; empty without it. */
+    val watchedApps: Set<PackageName> = emptySet(),
     /** [name] and [description] in other languages, by language tag. */
     val translations: Map<String, ManifestText> = emptyMap(),
 ) {
@@ -45,6 +49,10 @@ data class ExtensionManifest(
         ManifestText.choose(languages, ManifestText(name, description), translations).let {
             copy(name = it.name, description = it.description)
         }
+
+    /** Whether the user, who agreed to [other], has to be asked before this one takes its place. */
+    fun asksForMoreThan(other: ExtensionManifest): Boolean =
+        !other.capabilities.containsAll(capabilities) || !other.watchedApps.containsAll(watchedApps)
 
     companion object {
         /** The one extension API this app runs. */

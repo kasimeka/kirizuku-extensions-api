@@ -1,5 +1,6 @@
 package moe.shizuku.manager.ext.manifest
 
+import moe.shizuku.manager.ext.api.PackageName
 import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.vm.LuaResult
 import moe.shizuku.manager.ext.vm.LuaValue
@@ -24,6 +25,9 @@ object ManifestLoader {
 
     private const val VERSION_LEN_MAX = 32
     private const val CAPS_MAX = 32
+
+    /** As many as someone can be expected to read before agreeing. */
+    private const val WATCHED_APPS_MAX = 64
     private const val DEFAULT_MIN_SDK = 24
 
     fun load(source: String): ManifestResult {
@@ -126,6 +130,7 @@ object ManifestLoader {
                 switch = hooksMap["switch"].asBoolOrNull() == true,
                 onServerStart = hooksMap["on_server_start"].asBoolOrNull() == true,
                 onShortcut = hooksMap["on_shortcut"].asBoolOrNull() == true,
+                onAppChanged = hooksMap["on_app_changed"].asBoolOrNull() == true,
             )
 
         val app =
@@ -139,6 +144,17 @@ object ManifestLoader {
             }
         if (app != null && Capability.APP !in parsedCaps) {
             return ManifestResult.Err("manifest.app needs the capability '${Capability.APP.id}'")
+        }
+
+        val watchedApps =
+            when (val parsed = parseWatchedApps(map["watch_apps"])) {
+                is WatchedParse.Err -> return ManifestResult.Err(parsed.reason)
+                is WatchedParse.Ok -> parsed.apps
+            }
+        if (watchedApps.isNotEmpty() != (Capability.FOREGROUND in parsedCaps)) {
+            return ManifestResult.Err(
+                "manifest.watch_apps and the capability '${Capability.FOREGROUND.id}' need each other"
+            )
         }
 
         return ManifestResult.Ok(
@@ -156,9 +172,33 @@ object ManifestLoader {
                 hasUi = hasUi,
                 defaultInstalled = defaultInstalled,
                 app = app,
+                watchedApps = watchedApps,
                 translations = translations,
             )
         )
+    }
+
+    private sealed interface WatchedParse {
+        data class Ok(val apps: Set<PackageName>) : WatchedParse
+
+        data class Err(val reason: String) : WatchedParse
+    }
+
+    private fun parseWatchedApps(raw: LuaValue?): WatchedParse {
+        if (raw == null || raw is LuaValue.Nil) return WatchedParse.Ok(emptySet())
+        val items = raw.asArrayOrNull()
+        if (items == null || items.size !in 1..WATCHED_APPS_MAX) {
+            return WatchedParse.Err(
+                "manifest.watch_apps must be 1 to $WATCHED_APPS_MAX package names"
+            )
+        }
+        val apps = items.map { item ->
+            item.asStrOrNull()?.let(PackageName::parse)
+                ?: return WatchedParse.Err(
+                    "manifest.watch_apps has something else than a package name"
+                )
+        }
+        return WatchedParse.Ok(apps.toSet())
     }
 
     private sealed interface CapParse {

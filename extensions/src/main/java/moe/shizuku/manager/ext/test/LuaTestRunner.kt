@@ -241,7 +241,7 @@ object LuaTestRunner {
         appendLine(ApiContract.luaInstall())
         appendLine("__kiri_undeclared = {")
         ApiContract.methods.values
-            .filter { it.capability !in manifest.capabilities }
+            .filterNot { it.isOpenTo(manifest.capabilities) }
             .forEach { appendLine("  [${luaQuote(it.path)}] = ${luaQuote(it.capability.id)},") }
         appendLine("}")
         appendLine("__kiri_modules = {}")

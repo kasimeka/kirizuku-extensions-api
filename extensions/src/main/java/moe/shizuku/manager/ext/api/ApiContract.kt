@@ -11,6 +11,8 @@ data class ApiMethod(
     val gate: Gate,
     /** Whether `kiri.follow` takes it. */
     val isFollowed: Boolean = false,
+    /** A capability that is as good as [capability] for it. */
+    val alternative: Capability? = null,
 ) {
     enum class Gate {
         /** The manifest's declaration is enough. */
@@ -23,10 +25,16 @@ data class ApiMethod(
         require(gate == Gate.DECLARED || capability.risk != RiskLevel.STANDARD) {
             "$path cannot prompt: '${capability.id}' has the standard risk"
         }
+        require(gate == Gate.DECLARED || alternative == null) {
+            "$path must ask for one capability"
+        }
     }
 
     val path: String
         get() = "$namespace.$name"
+
+    fun isOpenTo(declared: Set<Capability>): Boolean =
+        capability in declared || (alternative != null && alternative in declared)
 }
 
 /**
@@ -108,6 +116,11 @@ object ApiContract {
                         "start",
                     )
                 },
+                namespace("foreground", Capability.FOREGROUND) {
+                    declaredByEither(Capability.FOREGROUND_ANY, "status", "clear")
+                    prompted("set")
+                },
+                namespace("foreground", Capability.FOREGROUND_ANY) { prompted("set_any") },
                 namespace("gallery", Capability.GALLERY) { declared("save") },
                 namespace("storage", Capability.STORAGE) {
                     declared("write", "open", "list", "share", "delete")
@@ -208,6 +221,12 @@ object ApiContract {
         fun declared(vararg names: String) = add(names, ApiMethod.Gate.DECLARED)
 
         fun prompted(vararg names: String) = add(names, ApiMethod.Gate.PROMPTED)
+
+        fun declaredByEither(other: Capability, vararg names: String) {
+            names.mapTo(methods) {
+                ApiMethod(namespace, it, capability, ApiMethod.Gate.DECLARED, alternative = other)
+            }
+        }
 
         /**
          * After one of the others, for a function of theirs, or by itself for one that is declared.

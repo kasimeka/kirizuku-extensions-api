@@ -1,6 +1,7 @@
 package moe.shizuku.manager.ext.store
 
 import java.io.File
+import moe.shizuku.manager.ext.api.PackageName
 import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.manifest.ExtensionHooks
 import moe.shizuku.manager.ext.manifest.ExtensionId
@@ -70,6 +71,12 @@ class NewestExtensionTest {
         assertEquals(
             translated,
             ExtensionStore.cachedManifest(ExtensionStore.encodeManifest(translated, "x"), "x"),
+        )
+        val watching =
+            manifest("2.0.4").copy(watchedApps = setOfNotNull(PackageName.parse("com.bank")))
+        assertEquals(
+            watching,
+            ExtensionStore.cachedManifest(ExtensionStore.encodeManifest(watching, "x"), "x"),
         )
         assertNull(ExtensionStore.cachedManifest(remembered, "version 2.1.0"))
         assertNull(

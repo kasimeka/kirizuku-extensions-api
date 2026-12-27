@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipInputStream
+import moe.shizuku.manager.ext.api.PackageName
 import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.manifest.ExtensionApp
 import moe.shizuku.manager.ext.manifest.ExtensionHooks
@@ -411,9 +412,11 @@ class ExtensionStore(
                             .put("isActive", manifest.hooks.isActive)
                             .put("switch", manifest.hooks.switch)
                             .put("onServerStart", manifest.hooks.onServerStart)
-                            .put("onShortcut", manifest.hooks.onShortcut),
+                            .put("onShortcut", manifest.hooks.onShortcut)
+                            .put("onAppChanged", manifest.hooks.onAppChanged),
                     )
                     .put("app", manifest.app?.toJson())
+                    .put("watchedApps", JSONArray(manifest.watchedApps.map { it.value }))
                     .put(
                         "translations",
                         JSONObject().also { all ->
@@ -462,12 +465,19 @@ class ExtensionStore(
                                 switch = hooksObj.optBoolean("switch", false),
                                 onServerStart = hooksObj.optBoolean("onServerStart", false),
                                 onShortcut = hooksObj.optBoolean("onShortcut", false),
+                                onAppChanged = hooksObj.optBoolean("onAppChanged", false),
                             ),
                         repo =
                             if (obj.isNull("repo")) null else RepoName.parse(obj.getString("repo")),
                         hasUi = obj.optBoolean("hasUi", true),
                         defaultInstalled = obj.optBoolean("defaultInstalled", true),
                         app = obj.optJSONObject("app")?.let(ExtensionApp::fromJson),
+                        watchedApps =
+                            obj.getJSONArray("watchedApps").let { apps ->
+                                (0..<apps.length())
+                                    .mapNotNull { PackageName.parse(apps.getString(it)) }
+                                    .toSet()
+                            },
                         translations = ManifestText.allFromJson(obj.optJSONObject("translations")),
                     )
                 }

@@ -12,7 +12,7 @@ import moe.shizuku.manager.ext.vm.VmLimits
 
 /**
  * Runs short-lived headless extension hooks (`is_supported`, `is_active`, `switch_*`,
- * `on_server_start`, `on_shortcut`).
+ * `on_server_start`, `on_shortcut`, `on_app_changed`).
  */
 class ExtensionHeadlessRunner(
     private val preludeSource: String,

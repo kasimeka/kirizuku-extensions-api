@@ -2,6 +2,7 @@ package moe.shizuku.manager.ext.manifest
 
 import moe.shizuku.manager.ext.cap.Capability
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -54,6 +55,45 @@ class ManifestLoaderTest {
             .forEach {
                 assertTrue("$it was taken", withRepo(it) is ManifestResult.Err)
             }
+    }
+
+    private fun watching(fields: String) =
+        ManifestLoader.load(
+            """return { id = "x", name = "Power", version = "1", api = 5, $fields }"""
+        )
+
+    private fun watched(fields: String) = (watching(fields) as ManifestResult.Ok).manifest
+
+    @Test
+    fun `watched apps and their permission need each other`() {
+        val asks = """capabilities = { "foreground" }"""
+        val both = """$asks, watch_apps = { "com.bank", "com.shop" }"""
+        assertEquals(
+            setOf("com.bank", "com.shop"),
+            watched(both).watchedApps.map { it.value }.toSet(),
+        )
+        val many = (1..65).joinToString { "\"app$it\"" }
+        listOf(
+                asks,
+                "$asks, watch_apps = {}",
+                "$asks, watch_apps = { \"not a name\" }",
+                "$asks, watch_apps = { $many }",
+                "watch_apps = { \"com.bank\" }",
+            )
+            .forEach { assertTrue(it, watching(it) is ManifestResult.Err) }
+    }
+
+    @Test
+    fun `an update that watches one more app has to be agreed to again`() {
+        fun of(apps: String) =
+            watched("""capabilities = { "foreground" }, watch_apps = { $apps }""")
+        val one = of("\"com.bank\"")
+        val two = of("\"com.bank\", \"com.shop\"")
+        val plain = watched("capabilities = {}")
+        assertTrue(two.asksForMoreThan(one))
+        assertTrue(one.asksForMoreThan(plain))
+        assertFalse(one.asksForMoreThan(two))
+        assertFalse(one.asksForMoreThan(one))
     }
 
     private fun translated(translations: String) =

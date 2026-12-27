@@ -56,7 +56,7 @@ class CapabilityRegistry(
     fun apiMethod(ctx: CallContext, path: String): ApiMethod {
         val method = ApiContract.methods[path]
         if (method == null) throw SecurityException("unknown function: kiri.$path")
-        if (method.capability !in ctx.granted) {
+        if (!method.isOpenTo(ctx.granted)) {
             throw SecurityException(
                 "kiri.$path needs '${method.capability.id}' in the manifest's capabilities"
             )

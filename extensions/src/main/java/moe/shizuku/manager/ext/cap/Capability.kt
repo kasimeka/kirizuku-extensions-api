@@ -295,6 +295,24 @@ data class Capability(
                     "Take pictures of the screen and save them",
                 )
             )
+        val FOREGROUND =
+            register(
+                Capability(
+                    "foreground",
+                    RiskLevel.HIGH,
+                    "Watch listed apps",
+                    "See when you open or leave the apps its manifest lists",
+                )
+            )
+        val FOREGROUND_ANY =
+            register(
+                Capability(
+                    "foreground.any",
+                    RiskLevel.HIGH,
+                    "Watch any app",
+                    "See every app you open, and when",
+                )
+            )
         val SHORTCUTS =
             register(
                 Capability(

@@ -137,6 +137,16 @@ class ApiArgs private constructor(private val fields: Map<String, LuaValue>) {
             value.asStrOrNull()?.takeIf { it.length <= TEXT_LENGTH_MAX }
         }
 
+    /** An empty list is refused rather than read as absent, which often means every app. */
+    fun packageNamesOrNull(name: String, countMax: Int): Set<PackageName>? =
+        optional(name, "1 to $countMax package names") { value ->
+            value
+                .asArrayOrNull()
+                ?.takeIf { it.size in 1..countMax }
+                ?.map { it.asStrOrNull()?.let(PackageName::parse) ?: return@optional null }
+                ?.toSet()
+        }
+
     /** At least one of [choices], each counted once. */
     fun <T> choices(name: String, choices: Collection<T>, wire: (T) -> String): Set<T> =
         nonEmptyList(name, choices.size, "of ${choices.joinToString { wire(it) }}") { value ->

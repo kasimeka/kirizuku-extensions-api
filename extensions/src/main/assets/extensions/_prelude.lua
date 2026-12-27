@@ -600,6 +600,9 @@ local API_ENUMS = {
     },
   },
   power = { reboot_mode = { "normal", "recovery", "bootloader" } },
+  foreground = {
+    event = { "changed", "grace_ended", "grace_skipped" },
+  },
   shortcuts = {
     event = { "power", "volume_up", "volume_down", "power_volume_down", "volume_up_down" },
   },
