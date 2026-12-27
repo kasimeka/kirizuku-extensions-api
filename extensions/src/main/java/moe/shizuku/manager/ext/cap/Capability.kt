@@ -164,9 +164,27 @@ data class Capability(
             register(
                 Capability(
                     "accessibility",
-                    RiskLevel.ELEVATED,
-                    "Accessibility",
-                    "List and manage accessibility services",
+                    RiskLevel.HIGH,
+                    "Listed accessibility services",
+                    "See or switch the accessibility services its manifest lists, and turn them back on when you turn them off",
+                )
+            )
+        val ACCESSIBILITY_ANY_READ =
+            register(
+                Capability(
+                    "accessibility.any_read",
+                    RiskLevel.HIGH,
+                    "See any accessibility service",
+                    "See which accessibility services are on",
+                )
+            )
+        val ACCESSIBILITY_ANY_WRITE =
+            register(
+                Capability(
+                    "accessibility.any_write",
+                    RiskLevel.HIGH,
+                    "Switch any accessibility service",
+                    "Turn any accessibility service on or off, and back on when you turn it off",
                 )
             )
         val ACTIVITIES =
@@ -311,6 +329,42 @@ data class Capability(
                     RiskLevel.HIGH,
                     "Watch any app",
                     "See every app you open, and when",
+                )
+            )
+        val SERVER_EVENTS =
+            register(
+                Capability(
+                    "server.events",
+                    RiskLevel.STANDARD,
+                    "Server events",
+                    "Run when Shizuku starts, stops or crashes",
+                )
+            )
+        val SETTINGS =
+            register(
+                Capability(
+                    "settings",
+                    RiskLevel.HIGH,
+                    "Listed Android settings",
+                    "Read or change the Android settings its manifest lists",
+                )
+            )
+        val SETTINGS_ANY_READ =
+            register(
+                Capability(
+                    "settings.any_read",
+                    RiskLevel.HIGH,
+                    "Read any Android setting",
+                    "See the value of every Android setting",
+                )
+            )
+        val SETTINGS_ANY_WRITE =
+            register(
+                Capability(
+                    "settings.any_write",
+                    RiskLevel.HIGH,
+                    "Change any Android setting",
+                    "Change every Android setting but those that protect your phone",
                 )
             )
         val SHORTCUTS =

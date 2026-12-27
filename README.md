@@ -10,7 +10,7 @@ Standalone Android library module with **zero dependency on `:manager`**, Compos
 4. Create an `ExtensionStore(context, logger, languages)` to discover built-in (`assets/extensions/<id>/`) and user-installed (`<filesDir>/extensions/<id>/`) extensions. Disabled modules serve metadata from cache without loading Lua or creating a VM. `languages` answers the user's language tags, the closest first, and the store names every extension in them.
 5. Create an `ExtensionPermissions(context)` instance to persist per-module grants (`Permanent`, `Timed`, `Once`, `Denied`). Functions marked `PROMPTED` in `ApiContract` ask for one.
 6. Run interactive extensions with `ExtensionSession(...)` and collect `StateFlow<UiScreenState>` (render `UiScreenNode` with your own UI layer), `pickerRequest`, `permissionRequest`, and `navRequest`.
-7. Run headless hooks (`is_supported`, `is_active`, `switch_is_on`, `switch_apply`, `on_server_start`, `on_shortcut`, `on_app_changed`) with `ExtensionHeadlessRunner`.
+7. Run headless hooks (`is_supported`, `is_active`, `switch_is_on`, `switch_apply`, `on_server_changed`, `on_shortcut`, `on_app_changed`, `on_setting_changed`) with `ExtensionHeadlessRunner`.
 8. Optionally inject an `ExtensionLogger` callback to forward `INSTALLED`, `REMOVED`, `LOAD_FAILED`, `RUNTIME_ERROR`, and `BUDGET_EXCEEDED` events into your app's telemetry.
 
 ## Writing an Extension
@@ -29,16 +29,16 @@ return {
   min_sdk = 24,
   entry = "init.lua",
   has_ui = true,
-  capabilities = { "prefs" },
+  capabilities = { "prefs", "server.events" },
   hooks = {
-    on_server_start = true,
+    on_server_changed = { "started" },
   },
 }
 ```
 
 `api` is the extension API the extension is written for; this library runs `3` and refuses any other. [`samples/folder_notes`](samples/folder_notes) is a whole extension with tests, and [the guide](https://github.com/kasimeka/kirizuku/blob/main/docs/lua-extensions.md) has an example of each namespace, and how to translate the texts with `kiri.strings`.
 
-Set `has_ui = false` with `hooks.on_server_start = true` for headless server-start modules (replacing ADB module boot scripts).
+Set `has_ui = false` with `hooks.on_server_changed = { "started" }` for headless server-start modules (replacing ADB module boot scripts).
 
 Typecheck and lint against `types/kiri.lua`:
 

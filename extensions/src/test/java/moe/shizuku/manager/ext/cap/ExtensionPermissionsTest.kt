@@ -18,6 +18,7 @@ import moe.shizuku.manager.ext.api.apiNamespace
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ManifestLoader
 import moe.shizuku.manager.ext.manifest.ManifestResult
+import moe.shizuku.manager.ext.manifest.ServerEvent
 import moe.shizuku.manager.ext.runtime.ExtensionHeadlessRunner
 import moe.shizuku.manager.ext.runtime.ExtensionSession
 import moe.shizuku.manager.ext.runtime.UiPermissionRequest
@@ -354,7 +355,7 @@ class ExtensionPermissionsTest {
     }
 
     @Test
-    fun `on_server_start enforces runtime grants in headless runner`() {
+    fun `on_server_changed enforces runtime grants in headless runner`() {
         val prefs = FakeSharedPreferences()
         val perms = ExtensionPermissions(prefs) { 1_000L }
         val calls = mutableListOf<String>()
@@ -368,19 +369,19 @@ class ExtensionPermissionsTest {
                       version = "1.0.0",
                       api = 5,
                       has_ui = false,
-                      capabilities = { "display" },
-                      hooks = { on_server_start = true },
+                      capabilities = { "display", "server.events" },
+                      hooks = { on_server_changed = { "started" } },
                     }
                     """
                         .trimIndent()
                 ) as ManifestResult.Ok)
                 .manifest
         assertFalse(manifest.hasUi)
-        assertTrue(manifest.hooks.onServerStart)
+        assertEquals(setOf(ServerEvent.STARTED), manifest.hooks.onServerChanged)
         val entry =
             """
             return {
-              on_server_start = function(info)
+              on_server_changed = function(info)
                 kiri.display.set_density({ density = info.uid })
               end,
             }
@@ -390,12 +391,12 @@ class ExtensionPermissionsTest {
         val runner = ExtensionHeadlessRunner(prelude, registry, perms)
         val payload = LuaValue.map("uid" to LuaValue.of(2000), "sdk" to LuaValue.of(36))
 
-        val denied = runner.callHook(manifest, entry, "on_server_start", payload)
+        val denied = runner.callHook(manifest, entry, "on_server_changed", payload)
         assertTrue("a refusal is an answer: $denied", denied is LuaResult.Ok)
         assertTrue(calls.isEmpty())
 
         perms.record(manifest.id, Capability.DISPLAY, ExtensionGrant.Permanent)
-        val allowed = runner.callHook(manifest, entry, "on_server_start", payload)
+        val allowed = runner.callHook(manifest, entry, "on_server_changed", payload)
         assertTrue("expected success after grant: $allowed", allowed is LuaResult.Ok)
         assertEquals(listOf("set_density"), calls)
     }

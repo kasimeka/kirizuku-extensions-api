@@ -20,12 +20,21 @@ enum class ApiErrorCode(val wire: String) {
     TOO_LARGE("too_large"),
     /** Too much of it runs already. */
     BUSY("busy"),
+    /** Another extension holds it; the error names it as `holder`. */
+    IN_USE("in_use"),
     /** It was tried and did not work. */
     FAILED("failed"),
 }
 
-class ApiException(val code: ApiErrorCode, override val message: String, cause: Throwable? = null) :
-    Exception(message, cause)
+open class ApiException(
+    val code: ApiErrorCode,
+    override val message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)
+
+/** @param holder the name of the extension that has it. */
+class InUseException(val holder: String, message: String) :
+    ApiException(ApiErrorCode.IN_USE, message)
 
 fun refuse(code: ApiErrorCode, message: String): Nothing = throw ApiException(code, message)
 
@@ -37,10 +46,18 @@ object ApiResult {
     fun ok(value: LuaValue): LuaValue =
         record("ok" to true.lua(), "value" to value.takeUnless { it is LuaValue.Nil })
 
-    fun error(code: ApiErrorCode, message: String): LuaValue =
+    fun error(code: ApiErrorCode, message: String): LuaValue = error(code, message, holder = null)
+
+    @PublishedApi
+    internal fun error(code: ApiErrorCode, message: String, holder: String?): LuaValue =
         record(
             "ok" to false.lua(),
-            "error" to record("code" to code.wire.lua(), "message" to message.lua()),
+            "error" to
+                record(
+                    "code" to code.wire.lua(),
+                    "message" to message.lua(),
+                    "holder" to holder?.lua(),
+                ),
         )
 
     @Suppress(
@@ -49,6 +66,8 @@ object ApiResult {
     inline fun of(call: () -> LuaValue): LuaValue =
         try {
             ok(call())
+        } catch (e: InUseException) {
+            error(e.code, e.message, e.holder)
         } catch (e: ApiException) {
             error(e.code, e.message)
         } catch (e: FileNotFoundException) {

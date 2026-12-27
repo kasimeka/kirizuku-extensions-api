@@ -10,7 +10,7 @@ Standalone Android library module with **zero dependency on `:manager`**, Compos
 4. Create an `ExtensionStore(context, logger)` to discover built-in (`assets/extensions/<id>/`) and user-installed (`<filesDir>/extensions/<id>/`) extensions. Disabled modules serve metadata from cache without loading Lua or creating a VM.
 5. Create an `ExtensionPermissions(context)` instance to persist per-module grants (`Permanent`, `Timed`, `Once`, `Denied`). Public functions marked `PROMPTED` in `ApiContract` ask for one.
 6. Run interactive extensions with `ExtensionSession(...)` and collect `StateFlow<UiScreenState>` (render `UiScreenNode` with your own UI layer), `pickerRequest`, `permissionRequest`, and `navRequest`.
-7. Run headless hooks (`is_supported`, `is_active`, `switch_is_on`, `switch_apply`, `on_server_start`, `on_shortcut`) with `ExtensionHeadlessRunner`.
+7. Run headless hooks (`is_supported`, `is_active`, `switch_is_on`, `switch_apply`, `on_server_changed`, `on_shortcut`) with `ExtensionHeadlessRunner`.
 8. Optionally inject an `ExtensionLogger` callback to forward `INSTALLED`, `REMOVED`, `LOAD_FAILED`, `RUNTIME_ERROR`, and `BUDGET_EXCEEDED` events into your app's telemetry.
 
 ## Writing an Extension
@@ -29,14 +29,14 @@ return {
   min_sdk = 24,
   entry = "init.lua",
   has_ui = true,
-  capabilities = { "prefs" },
+  capabilities = { "prefs", "server.events" },
   hooks = {
-    on_server_start = true,
+    on_server_changed = { "started" },
   },
 }
 ```
 
-Set `has_ui = false` with `hooks.on_server_start = true` for headless server-start modules (replacing ADB module boot scripts).
+Set `has_ui = false` with `hooks.on_server_changed = { "started" }` for headless server-start modules (replacing ADB module boot scripts).
 
 Typecheck and lint against `docs/lua-api/kiri.lua`:
 

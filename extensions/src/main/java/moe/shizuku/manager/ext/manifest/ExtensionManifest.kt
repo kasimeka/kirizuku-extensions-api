@@ -18,9 +18,11 @@ data class ExtensionHooks(
     val isSupported: Boolean = false,
     val isActive: Boolean = false,
     val switch: Boolean = false,
-    val onServerStart: Boolean = false,
+    /** Which of them run `on_server_changed`; no other starts the extension's code. */
+    val onServerChanged: Set<ServerEvent> = emptySet(),
     val onShortcut: Boolean = false,
     val onAppChanged: Boolean = false,
+    val onSettingChanged: Boolean = false,
 )
 
 data class ExtensionManifest(
@@ -41,6 +43,10 @@ data class ExtensionManifest(
     val app: ExtensionApp? = null,
     /** The apps that [Capability.FOREGROUND] is for; empty without it. */
     val watchedApps: Set<PackageName> = emptySet(),
+    /** The settings that [Capability.SETTINGS] is for; empty without it. */
+    val settings: Map<AndroidSetting, ListedUse> = emptyMap(),
+    /** The services that [Capability.ACCESSIBILITY] is for; empty without it. */
+    val accessibilityServices: Map<AccessibilityServiceId, ListedUse> = emptyMap(),
     /** [name] and [description] in other languages, by language tag. */
     val translations: Map<String, ManifestText> = emptyMap(),
 ) {
@@ -52,7 +58,10 @@ data class ExtensionManifest(
 
     /** Whether the user, who agreed to [other], has to be asked before this one takes its place. */
     fun asksForMoreThan(other: ExtensionManifest): Boolean =
-        !other.capabilities.containsAll(capabilities) || !other.watchedApps.containsAll(watchedApps)
+        !other.capabilities.containsAll(capabilities) ||
+            !other.watchedApps.containsAll(watchedApps) ||
+            settings.asksForMoreThan(other.settings) ||
+            accessibilityServices.asksForMoreThan(other.accessibilityServices)
 
     companion object {
         /** The one extension API this app runs. */

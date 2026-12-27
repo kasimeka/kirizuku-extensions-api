@@ -96,6 +96,123 @@ class ManifestLoaderTest {
         assertFalse(one.asksForMoreThan(one))
     }
 
+    @Test
+    fun `the server's events and their permission need each other`() {
+        val asks = """capabilities = { "server.events" }"""
+        assertEquals(
+            setOf(ServerEvent.STARTED, ServerEvent.CRASHED),
+            watched("""$asks, hooks = { on_server_changed = { "started", "crashed" } }""")
+                .hooks
+                .onServerChanged,
+        )
+        listOf(
+                asks,
+                """hooks = { on_server_changed = { "started" } }""",
+                "$asks, hooks = { on_server_changed = {} }",
+                "$asks, hooks = { on_server_changed = true }",
+                """$asks, hooks = { on_server_changed = { "started", "gone" } }""",
+            )
+            .forEach { assertTrue(it, watching(it) is ManifestResult.Err) }
+    }
+
+    @Test
+    fun `the hook that is gone names the one to use`() {
+        val refused = watching("hooks = { on_server_start = true }") as ManifestResult.Err
+        assertTrue(refused.reason, "on_server_changed" in refused.reason)
+    }
+
+    private fun usingSettings(list: String) =
+        """capabilities = { "settings" }, settings = { $list }"""
+
+    @Test
+    fun `settings and their permission need each other, and each says what is done with it`() {
+        val manifest =
+            watched(
+                usingSettings(
+                    """["system/screen_brightness"] = "read", ["global/zen_mode"] = "change""""
+                )
+            )
+        assertEquals(
+            mapOf(
+                "global/zen_mode" to ListedUse.CHANGE,
+                "system/screen_brightness" to ListedUse.READ,
+            ),
+            manifest.settings.mapKeys { it.key.toString() },
+        )
+        val many = (1..65).joinToString { """["system/s$it"] = "read"""" }
+        listOf(
+                """capabilities = { "settings" }""",
+                """settings = { ["system/a"] = "read" }""",
+                usingSettings(""),
+                usingSettings(many),
+                usingSettings("""["system/a"] = "write""""),
+                usingSettings("""["config/a"] = "read""""),
+                usingSettings("""["system/a b"] = "read""""),
+                usingSettings("""["a"] = "read""""),
+                usingSettings(""""system/a""""),
+            )
+            .forEach { assertTrue(it, watching(it) is ManifestResult.Err) }
+    }
+
+    @Test
+    fun `a setting that guards the phone can be read and not changed`() {
+        listOf(
+                "global/adb_enabled",
+                "secure/adb_enabled",
+                "global/hidden_api_blacklist_exemptions",
+                "secure/enabled_accessibility_services",
+                "secure/default_input_method",
+            )
+            .forEach { name ->
+                val read = watching(usingSettings("""["$name"] = "read""""))
+                assertTrue(name, read is ManifestResult.Ok)
+                val change = watching(usingSettings("""["$name"] = "change""""))
+                assertTrue(name, change is ManifestResult.Err)
+            }
+    }
+
+    @Test
+    fun `accessibility services are known by the whole name of their class`() {
+        val asks = """capabilities = { "accessibility" }"""
+        val listed =
+            watched(
+                """$asks, accessibility = { ["com.a/.Taps"] = "change", ["com.b/org.c.D"] = "read" }"""
+            )
+        assertEquals(
+            listOf("com.a/com.a.Taps", "com.b/org.c.D"),
+            listed.accessibilityServices.keys.map { it.toString() },
+        )
+        listOf(
+                asks,
+                """accessibility = { ["com.a/.Taps"] = "read" }""",
+                """$asks, accessibility = { ["com.a"] = "read" }""",
+                """$asks, accessibility = { ["com.a/.T:com.b/.D"] = "read" }""",
+            )
+            .forEach { assertTrue(it, watching(it) is ManifestResult.Err) }
+    }
+
+    @Test
+    fun `an update that lists more, or changes what it only read, has to be agreed to again`() {
+        fun settings(list: String) = watched(usingSettings(list))
+        fun services(list: String) =
+            watched("""capabilities = { "accessibility" }, accessibility = { $list }""")
+        val ways =
+            listOf(
+                Triple(::settings, "system/a", "system/b"),
+                Triple(::services, "com.a/.A", "com.a/.B"),
+            )
+        for ((of, a, b) in ways) {
+            val reads = of("""["$a"] = "read"""")
+            val changes = of("""["$a"] = "change"""")
+            val more = of("""["$a"] = "read", ["$b"] = "read"""")
+            assertTrue(changes.asksForMoreThan(reads))
+            assertTrue(more.asksForMoreThan(reads))
+            assertFalse(reads.asksForMoreThan(changes))
+            assertFalse(reads.asksForMoreThan(more))
+            assertFalse(reads.asksForMoreThan(reads))
+        }
+    }
+
     private fun translated(translations: String) =
         ManifestLoader.load(
             """return { id = "x", name = "Power", description = "Reboot", version = "1", api = 5, translations = $translations }"""

@@ -57,6 +57,38 @@ class ApiArgsTest {
     }
 
     @Test
+    fun `settings come with the text each is to have`() {
+        fun values(vararg fields: Pair<String, LuaValue>) =
+            args("values" to LuaValue.map(*fields)).settingValues("values", 2).mapKeys {
+                it.key.toString()
+            }
+        val text = LuaValue.of("1")
+        assertEquals(mapOf("system/a" to "1"), values("system/a" to text))
+        checkInvalid { values() }
+        checkInvalid { values("system/a" to LuaValue.of(1)) }
+        checkInvalid { values("a" to text) }
+        checkInvalid { values("system/a" to LuaValue.of("a\u0000b")) }
+        checkInvalid { values("system/a" to text, "system/b" to text, "system/c" to text) }
+    }
+
+    @Test
+    fun `an error names who holds the thing`() {
+        val answer = ApiResult.of { throw InUseException("Night", "taken") }
+        assertEquals(
+            record(
+                "ok" to false.lua(),
+                "error" to
+                    record(
+                        "code" to "in_use".lua(),
+                        "message" to "taken".lua(),
+                        "holder" to "Night".lua(),
+                    ),
+            ),
+            answer,
+        )
+    }
+
+    @Test
     fun `an argument that is missing, of another type or out of bounds is refused`() {
         val given = args("text" to "long".lua(), "count" to 5.lua(), "flag" to "yes".lua())
         checkInvalid { given.text("absent") }

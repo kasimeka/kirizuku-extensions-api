@@ -1,5 +1,6 @@
 package moe.shizuku.manager.ext.api
 
+import moe.shizuku.manager.ext.manifest.AndroidSetting
 import moe.shizuku.manager.ext.vm.LuaValue
 import moe.shizuku.manager.ext.vm.asArrayOrNull
 import moe.shizuku.manager.ext.vm.asBoolOrNull
@@ -177,6 +178,34 @@ class ApiArgs private constructor(private val fields: Map<String, LuaValue>) {
                     ?.map { parse(it) ?: return@optional null }
             }
             .orEmpty()
+
+    /** One to [countMax] settings, each written as `system/font_scale`. */
+    fun settings(name: String, countMax: Int): Set<AndroidSetting> =
+        nonEmptyList(name, countMax, "settings, as 'table/name'") {
+                it.asStrOrNull()?.let(AndroidSetting::parse)
+            }
+            .toSet()
+
+    /** As [settings], each with the text it is to have. */
+    fun settingValues(name: String, countMax: Int): Map<AndroidSetting, String> =
+        required(
+            name,
+            optional(name, "1 to $countMax settings with a text of up to $TEXT_LENGTH_MAX") { value
+                ->
+                value
+                    .asMapOrNull()
+                    ?.takeIf { it.size in 1..countMax }
+                    ?.map { (key, text) ->
+                        val setting = AndroidSetting.parse(key) ?: return@optional null
+                        val wanted =
+                            text.asStrOrNull()?.takeIf {
+                                it.length <= TEXT_LENGTH_MAX && '\u0000' !in it
+                            }
+                        setting to (wanted ?: return@optional null)
+                    }
+                    ?.toMap()
+            },
+        )
 
     fun record(name: String): ApiArgs = required(name, optional(name, "a table", ::parse))
 

@@ -11,8 +11,8 @@ data class ApiMethod(
     val gate: Gate,
     /** Whether `kiri.follow` takes it. */
     val isFollowed: Boolean = false,
-    /** A capability that is as good as [capability] for it. */
-    val alternative: Capability? = null,
+    /** Capabilities that are as good as [capability] for it. */
+    val alternatives: List<Capability> = emptyList(),
 ) {
     enum class Gate {
         /** The manifest's declaration is enough. */
@@ -25,7 +25,7 @@ data class ApiMethod(
         require(gate == Gate.DECLARED || capability.risk != RiskLevel.STANDARD) {
             "$path cannot prompt: '${capability.id}' has the standard risk"
         }
-        require(gate == Gate.DECLARED || alternative == null) {
+        require(gate == Gate.DECLARED || alternatives.isEmpty()) {
             "$path must ask for one capability"
         }
     }
@@ -34,7 +34,7 @@ data class ApiMethod(
         get() = "$namespace.$name"
 
     fun isOpenTo(declared: Set<Capability>): Boolean =
-        capability in declared || (alternative != null && alternative in declared)
+        capability in declared || alternatives.any { it in declared }
 }
 
 /**
@@ -51,8 +51,22 @@ object ApiContract {
     val methods: Map<String, ApiMethod> =
         listOf(
                 namespace("accessibility", Capability.ACCESSIBILITY) {
-                    declared("status", "services")
-                    prompted("set_enabled", "set_keep_alive", "set_auto_boot")
+                    declaredByAny(
+                        listOf(
+                            Capability.ACCESSIBILITY_ANY_READ,
+                            Capability.ACCESSIBILITY_ANY_WRITE,
+                        ),
+                        "services",
+                        "kept_on",
+                    )
+                    declaredByAny(listOf(Capability.ACCESSIBILITY_ANY_WRITE), "stop_keeping_on")
+                    prompted("get", "set_enabled", "keep_on")
+                },
+                namespace("accessibility", Capability.ACCESSIBILITY_ANY_READ) {
+                    prompted("get_any")
+                },
+                namespace("accessibility", Capability.ACCESSIBILITY_ANY_WRITE) {
+                    prompted("set_any_enabled", "keep_any_on")
                 },
                 namespace("activities", Capability.ACTIVITIES) {
                     declared("apps", "list", "favorites", "toggle_favorite", "remove_favorite")
@@ -117,7 +131,7 @@ object ApiContract {
                     )
                 },
                 namespace("foreground", Capability.FOREGROUND) {
-                    declaredByEither(Capability.FOREGROUND_ANY, "status", "clear")
+                    declaredByAny(listOf(Capability.FOREGROUND_ANY), "status", "clear")
                     prompted("set")
                 },
                 namespace("foreground", Capability.FOREGROUND_ANY) { prompted("set_any") },
@@ -176,6 +190,20 @@ object ApiContract {
                     declared("status")
                     prompted("check", "take")
                 },
+                namespace("settings", Capability.SETTINGS) {
+                    declaredByAny(
+                        listOf(Capability.SETTINGS_ANY_READ, Capability.SETTINGS_ANY_WRITE),
+                        "names",
+                        "status",
+                    )
+                    declaredByAny(listOf(Capability.SETTINGS_ANY_READ), "unwatch")
+                    declaredByAny(listOf(Capability.SETTINGS_ANY_WRITE), "reset", "keep")
+                    prompted("get", "set", "watch")
+                },
+                namespace("settings", Capability.SETTINGS_ANY_READ) {
+                    prompted("get_any", "watch_any")
+                },
+                namespace("settings", Capability.SETTINGS_ANY_WRITE) { prompted("set_any") },
                 namespace("shell", Capability.SHELL) {
                     declared("open", "clear", "suggestions", "complete", "library")
                     followed("output")
@@ -222,9 +250,9 @@ object ApiContract {
 
         fun prompted(vararg names: String) = add(names, ApiMethod.Gate.PROMPTED)
 
-        fun declaredByEither(other: Capability, vararg names: String) {
+        fun declaredByAny(others: List<Capability>, vararg names: String) {
             names.mapTo(methods) {
-                ApiMethod(namespace, it, capability, ApiMethod.Gate.DECLARED, alternative = other)
+                ApiMethod(namespace, it, capability, ApiMethod.Gate.DECLARED, alternatives = others)
             }
         }
 

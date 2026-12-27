@@ -11,14 +11,18 @@ import java.io.InputStream
 import java.util.zip.ZipInputStream
 import moe.shizuku.manager.ext.api.PackageName
 import moe.shizuku.manager.ext.cap.Capability
+import moe.shizuku.manager.ext.manifest.AccessibilityServiceId
+import moe.shizuku.manager.ext.manifest.AndroidSetting
 import moe.shizuku.manager.ext.manifest.ExtensionApp
 import moe.shizuku.manager.ext.manifest.ExtensionHooks
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ExtensionManifest
+import moe.shizuku.manager.ext.manifest.ListedUse
 import moe.shizuku.manager.ext.manifest.ManifestLoader
 import moe.shizuku.manager.ext.manifest.ManifestResult
 import moe.shizuku.manager.ext.manifest.ManifestText
 import moe.shizuku.manager.ext.manifest.RepoName
+import moe.shizuku.manager.ext.manifest.ServerEvent
 import moe.shizuku.manager.ext.runtime.ExtensionLogEvent
 import moe.shizuku.manager.ext.runtime.ExtensionLogger
 import org.json.JSONArray
@@ -411,12 +415,21 @@ class ExtensionStore(
                             .put("isSupported", manifest.hooks.isSupported)
                             .put("isActive", manifest.hooks.isActive)
                             .put("switch", manifest.hooks.switch)
-                            .put("onServerStart", manifest.hooks.onServerStart)
+                            .put(
+                                "onServerChanged",
+                                JSONArray(manifest.hooks.onServerChanged.map { it.wire }),
+                            )
                             .put("onShortcut", manifest.hooks.onShortcut)
-                            .put("onAppChanged", manifest.hooks.onAppChanged),
+                            .put("onAppChanged", manifest.hooks.onAppChanged)
+                            .put("onSettingChanged", manifest.hooks.onSettingChanged),
                     )
                     .put("app", manifest.app?.toJson())
                     .put("watchedApps", JSONArray(manifest.watchedApps.map { it.value }))
+                    .put(
+                        "settings",
+                        manifest.settings.toJson(),
+                    )
+                    .put("accessibilityServices", manifest.accessibilityServices.toJson())
                     .put(
                         "translations",
                         JSONObject().also { all ->
@@ -463,9 +476,15 @@ class ExtensionStore(
                                 isSupported = hooksObj.optBoolean("isSupported", false),
                                 isActive = hooksObj.optBoolean("isActive", false),
                                 switch = hooksObj.optBoolean("switch", false),
-                                onServerStart = hooksObj.optBoolean("onServerStart", false),
+                                onServerChanged =
+                                    hooksObj
+                                        .getJSONArray("onServerChanged")
+                                        .strings()
+                                        .mapNotNull(ServerEvent::of)
+                                        .toSet(),
                                 onShortcut = hooksObj.optBoolean("onShortcut", false),
                                 onAppChanged = hooksObj.optBoolean("onAppChanged", false),
+                                onSettingChanged = hooksObj.getBoolean("onSettingChanged"),
                             ),
                         repo =
                             if (obj.isNull("repo")) null else RepoName.parse(obj.getString("repo")),
@@ -473,16 +492,35 @@ class ExtensionStore(
                         defaultInstalled = obj.optBoolean("defaultInstalled", true),
                         app = obj.optJSONObject("app")?.let(ExtensionApp::fromJson),
                         watchedApps =
-                            obj.getJSONArray("watchedApps").let { apps ->
-                                (0..<apps.length())
-                                    .mapNotNull { PackageName.parse(apps.getString(it)) }
-                                    .toSet()
-                            },
+                            obj.getJSONArray("watchedApps")
+                                .strings()
+                                .mapNotNull(PackageName::parse)
+                                .toSet(),
+                        settings = obj.getJSONObject("settings").listed(AndroidSetting::parse),
+                        accessibilityServices =
+                            obj.getJSONObject("accessibilityServices")
+                                .listed(AccessibilityServiceId::parse),
                         translations = ManifestText.allFromJson(obj.optJSONObject("translations")),
                     )
                 }
                 .getOrNull()
         }
+
+        private fun JSONArray.strings(): List<String> = (0..<length()).map(::getString)
+
+        private fun Map<*, ListedUse>.toJson(): JSONObject =
+            JSONObject().also { all ->
+                forEach { (thing, use) -> all.put(thing.toString(), use.wire) }
+            }
+
+        private fun <T : Comparable<T>> JSONObject.listed(read: (String) -> T?): Map<T, ListedUse> =
+            keys()
+                .asSequence()
+                .map { key ->
+                    checkNotNull(read(key)) to checkNotNull(ListedUse.of(getString(key)))
+                }
+                .toMap()
+                .toSortedMap()
 
         /**
          * Returns `true` when [candidate] is strictly newer than [current] by numeric dot-separated

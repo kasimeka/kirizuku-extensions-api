@@ -10,7 +10,9 @@ import org.junit.Test
  */
 class ApiTypesTest {
     private val function = Regex("(?m)^function (\\w+)\\.(\\w+)\\(")
-    private val needs = Regex("--- Needs `([\\w.]+)`(?: or `([\\w.]+)`)?(, and asks the user)?\\.")
+    private val needs =
+        Regex("--- Needs (`[\\w.]+`(?:(?:, | or )`[\\w.]+`)*)(, and asks the user)?\\.")
+    private val named = Regex("`([\\w.]+)`")
 
     private fun typed(): Map<String, String> {
         val types = File("../types/kiri.lua").readText()
@@ -32,17 +34,15 @@ class ApiTypesTest {
     fun `the types say what each function needs`() {
         val said =
             typed().mapValues { (_, block) ->
-                needs.find(block)?.destructured?.let { (capability, alternative, asks) ->
-                    Triple(capability, alternative, asks.isNotEmpty())
+                needs.find(block)?.destructured?.let { (capabilities, asks) ->
+                    named.findAll(capabilities).map { it.groupValues[1] }.toList() to
+                        asks.isNotEmpty()
                 }
             }
         val real =
             ApiContract.methods.mapValues { (_, it) ->
-                Triple(
-                    it.capability.id,
-                    it.alternative?.id.orEmpty(),
-                    it.gate == ApiMethod.Gate.PROMPTED,
-                )
+                (listOf(it.capability) + it.alternatives).map { needed -> needed.id } to
+                    (it.gate == ApiMethod.Gate.PROMPTED)
             }
         assertEquals(real, said)
     }

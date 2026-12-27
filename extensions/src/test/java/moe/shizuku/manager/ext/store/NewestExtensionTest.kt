@@ -3,10 +3,14 @@ package moe.shizuku.manager.ext.store
 import java.io.File
 import moe.shizuku.manager.ext.api.PackageName
 import moe.shizuku.manager.ext.cap.Capability
+import moe.shizuku.manager.ext.manifest.AccessibilityServiceId
+import moe.shizuku.manager.ext.manifest.AndroidSetting
 import moe.shizuku.manager.ext.manifest.ExtensionHooks
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ExtensionManifest
+import moe.shizuku.manager.ext.manifest.ListedUse
 import moe.shizuku.manager.ext.manifest.ManifestText
+import moe.shizuku.manager.ext.manifest.ServerEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -77,6 +81,25 @@ class NewestExtensionTest {
         assertEquals(
             watching,
             ExtensionStore.cachedManifest(ExtensionStore.encodeManifest(watching, "x"), "x"),
+        )
+        val listing =
+            manifest("2.0.4")
+                .copy(
+                    hooks =
+                        ExtensionHooks(
+                            onServerChanged = setOf(ServerEvent.CRASHED),
+                            onSettingChanged = true,
+                        ),
+                    settings =
+                        mapOf(checkNotNull(AndroidSetting.parse("system/a")) to ListedUse.CHANGE),
+                    accessibilityServices =
+                        mapOf(
+                            checkNotNull(AccessibilityServiceId.parse("a.b/.C")) to ListedUse.READ
+                        ),
+                )
+        assertEquals(
+            listing,
+            ExtensionStore.cachedManifest(ExtensionStore.encodeManifest(listing, "x"), "x"),
         )
         assertNull(ExtensionStore.cachedManifest(remembered, "version 2.1.0"))
         assertNull(

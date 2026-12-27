@@ -611,6 +611,8 @@ local API_ENUMS = {
   wifi = { security = { "open", "owe", "wep", "wpa2", "wpa3" } },
 }
 
+local SERVER_EVENTS = { "starting", "started", "start_failed", "stopping", "stopped", "crashed" }
+
 -- Which arguments of a function are members, or lists of members, of an enum of its namespace.
 local API_ENUM_ARGS = {
   ["activities.targets"] = { kind = "target_kind" },
@@ -681,6 +683,8 @@ function kiri._install_api(paths, followed)
     kiri[namespace][name] = call
     if followed[path] then followed_paths[call] = path end
   end
+
+  kiri.server = { event = make_enum("server.event", SERVER_EVENTS) }
 
   function kiri.value(result, fallback)
     check_result("kiri.value", result)
