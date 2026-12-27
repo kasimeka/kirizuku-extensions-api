@@ -71,7 +71,9 @@ fun String.lua(): LuaValue = LuaValue.Str(this)
 fun <T> Iterable<T>.lua(encode: (T) -> LuaValue): LuaValue = LuaValue.Array(map(encode))
 
 /** A table without the fields that are null: absent in Lua, not a placeholder. */
-fun record(vararg fields: Pair<String, LuaValue?>): LuaValue =
+fun record(vararg fields: Pair<String, LuaValue?>): LuaValue = record(fields.asList())
+
+fun record(fields: List<Pair<String, LuaValue?>>): LuaValue =
     LuaValue.MapVal(
         buildMap { fields.forEach { (name, value) -> if (value != null) put(name, value) } }
     )

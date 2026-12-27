@@ -24,6 +24,18 @@ object UiNodeParser {
     private const val DRAWER_ITEMS_MAX = 128
     private const val TEXT_LINES_MAX = 200
 
+    private const val SPACING_DP = 8
+    private const val SWATCH_RADIUS_DP = 12
+    private const val SWATCH_PADDING_DP = 8
+    private const val STRIP_HEIGHT_DP = 10
+    private const val STRIP_RADIUS_DP = 4
+    private const val BADGE_RADIUS_DP = 8
+    private val PROGRESS_HEIGHTS_DP = 2..24
+    private val STRIP_HEIGHTS_DP = 2..64
+    private val BORDER_WIDTHS_DP = 0..8
+    private val SWATCH_INSETS_DP = 0..32
+    private val RADII_DP = 0..24
+
     fun parseScreen(root: LuaValue): UiScreenNode {
         val map =
             root.asMapOrNull()
@@ -304,19 +316,19 @@ object UiNodeParser {
             "column" ->
                 UiNode.Column(
                     parseChildren(m["children"], counter, depth),
-                    m["spacing_dp"].asIntOrNull() ?: 8,
+                    m["spacing_dp"].asIntOrNull() ?: SPACING_DP,
                 )
             "row" ->
                 UiNode.Row(
                     children = parseChildren(m["children"], counter, depth),
-                    spacingDp = m["spacing_dp"].asIntOrNull() ?: 8,
+                    spacingDp = m["spacing_dp"].asIntOrNull() ?: SPACING_DP,
                     scrollable = m["scrollable"].asBoolOrNull() == true,
                     imePadding = m["ime_padding"].asBoolOrNull() == true,
                 )
             "flow_row" ->
                 UiNode.FlowRow(
                     parseChildren(m["children"], counter, depth),
-                    m["spacing_dp"].asIntOrNull() ?: 8,
+                    m["spacing_dp"].asIntOrNull() ?: SPACING_DP,
                 )
             "segmented_card" ->
                 UiNode.SegmentedCard(
@@ -491,7 +503,7 @@ object UiNodeParser {
                     fraction = m["fraction"].asDoubleOrNull()?.toFloat(),
                     caption = m["caption"].asStrOrNull(),
                     tone = UiTone.fromId(m["tone"].asStrOrNull()),
-                    heightDp = m["height_dp"].asIntOrNull()?.coerceIn(2, 24),
+                    heightDp = m["height_dp"].asIntOrNull()?.coerceIn(PROGRESS_HEIGHTS_DP),
                 )
             "sparkline" ->
                 UiNode.Sparkline(
@@ -508,7 +520,7 @@ object UiNodeParser {
                 )
             "grid" -> {
                 val columns = (m["columns"].asIntOrNull() ?: 3).coerceIn(1, 6)
-                val spacingDp = (m["spacing_dp"].asIntOrNull() ?: 8).coerceIn(0, 32)
+                val spacingDp = (m["spacing_dp"].asIntOrNull() ?: SPACING_DP).coerceIn(0, 32)
                 val children =
                     m["children"].asArrayOrNull().orEmpty().take(GRID_CHILDREN_MAX).map {
                         parseNode(it, counter, depth + 1)
@@ -536,9 +548,16 @@ object UiNodeParser {
                     colorArgb = m["color_argb"].asIntOrNull(),
                     contentColorArgb = m["content_color_argb"].asIntOrNull(),
                     borderColorArgb = m["border_color_argb"].asIntOrNull(),
-                    borderWidthDp = (m["border_width_dp"].asIntOrNull() ?: 0).coerceIn(0, 8),
-                    radiusDp = (m["radius_dp"].asIntOrNull() ?: 12).coerceIn(0, 32),
-                    paddingDp = (m["padding_dp"].asIntOrNull() ?: 8).coerceIn(0, 32),
+                    borderWidthDp =
+                        (m["border_width_dp"].asIntOrNull() ?: 0).coerceIn(BORDER_WIDTHS_DP),
+                    radiusDp =
+                        (m["radius_dp"].asIntOrNull() ?: SWATCH_RADIUS_DP).coerceIn(
+                            SWATCH_INSETS_DP
+                        ),
+                    paddingDp =
+                        (m["padding_dp"].asIntOrNull() ?: SWATCH_PADDING_DP).coerceIn(
+                            SWATCH_INSETS_DP
+                        ),
                     child = child,
                 )
             }
@@ -549,8 +568,11 @@ object UiNodeParser {
                     }
                 UiNode.SwatchStrip(
                     argbs = argbs,
-                    heightDp = (m["height_dp"].asIntOrNull() ?: 10).coerceIn(2, 64),
-                    radiusDp = (m["radius_dp"].asIntOrNull() ?: 4).coerceIn(0, 24),
+                    heightDp =
+                        (m["height_dp"].asIntOrNull() ?: STRIP_HEIGHT_DP).coerceIn(
+                            STRIP_HEIGHTS_DP
+                        ),
+                    radiusDp = (m["radius_dp"].asIntOrNull() ?: STRIP_RADIUS_DP).coerceIn(RADII_DP),
                 )
             }
             "badge" ->
@@ -558,7 +580,7 @@ object UiNodeParser {
                     text = m["text"].asStrOrNull().orEmpty(),
                     bgArgb = m["bg_argb"].asIntOrNull(),
                     fgArgb = m["fg_argb"].asIntOrNull(),
-                    radiusDp = (m["radius_dp"].asIntOrNull() ?: 8).coerceIn(0, 24),
+                    radiusDp = (m["radius_dp"].asIntOrNull() ?: BADGE_RADIUS_DP).coerceIn(RADII_DP),
                     fullWidth = m["full_width"].asBoolOrNull() == true,
                 )
             "code_log" -> {

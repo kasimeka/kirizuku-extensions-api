@@ -66,10 +66,9 @@ object LuaTlv {
 
     private fun writeU32Le(out: ByteArrayOutputStream, value: Int) {
         checkSize(out, UINT32_BYTES)
-        out.write(value and BYTE_MASK)
-        out.write((value ushr BITS_PER_BYTE) and BYTE_MASK)
-        out.write((value ushr (BITS_PER_BYTE * 2)) and BYTE_MASK)
-        out.write((value ushr (BITS_PER_BYTE * 3)) and BYTE_MASK)
+        for (i in 0 until UINT32_BYTES) {
+            out.write((value ushr (i * BITS_PER_BYTE)) and BYTE_MASK)
+        }
     }
 
     private fun writeU64Le(out: ByteArrayOutputStream, value: Long) {
@@ -79,7 +78,12 @@ object LuaTlv {
         }
     }
 
-    private fun writeValue(out: ByteArrayOutputStream, value: LuaValue, counter: Counter, depth: Int) {
+    private fun writeValue(
+        out: ByteArrayOutputStream,
+        value: LuaValue,
+        counter: Counter,
+        depth: Int,
+    ) {
         if (depth > DEPTH_MAX) {
             throw CodecException("TLV nesting depth exceeds $DEPTH_MAX")
         }
@@ -158,15 +162,12 @@ object LuaTlv {
 
         fun readU32Le(): Int {
             require(UINT32_BYTES)
-            val b0 = data[pos].toInt() and BYTE_MASK
-            val b1 = data[pos + 1].toInt() and BYTE_MASK
-            val b2 = data[pos + 2].toInt() and BYTE_MASK
-            val b3 = data[pos + 3].toInt() and BYTE_MASK
+            var out = 0
+            for (i in 0 until UINT32_BYTES) {
+                out = out or ((data[pos + i].toInt() and BYTE_MASK) shl (i * BITS_PER_BYTE))
+            }
             pos += UINT32_BYTES
-            return b0 or
-                (b1 shl BITS_PER_BYTE) or
-                (b2 shl (BITS_PER_BYTE * 2)) or
-                (b3 shl (BITS_PER_BYTE * 3))
+            return out
         }
 
         fun readU64Le(): Long {
@@ -200,24 +201,28 @@ object LuaTlv {
             TAG_F64 -> LuaValue.DoubleVal(java.lang.Double.longBitsToDouble(reader.readU64Le()))
             TAG_STR -> {
                 val len = reader.readU32Le()
-                if (len < 0 || len > BYTES_MAX) throw CodecException("TLV string length out of bounds: $len")
+                if (len < 0 || len > BYTES_MAX)
+                    throw CodecException("TLV string length out of bounds: $len")
                 LuaValue.Str(String(reader.readBytes(len), StandardCharsets.UTF_8))
             }
             TAG_BYTES -> {
                 val len = reader.readU32Le()
-                if (len < 0 || len > BYTES_MAX) throw CodecException("TLV bytes length out of bounds: $len")
+                if (len < 0 || len > BYTES_MAX)
+                    throw CodecException("TLV bytes length out of bounds: $len")
                 LuaValue.Bytes(reader.readBytes(len))
             }
             TAG_ARRAY -> {
                 val count = reader.readU32Le()
-                if (count < 0 || count > NODES_MAX) throw CodecException("TLV array count out of bounds: $count")
+                if (count < 0 || count > NODES_MAX)
+                    throw CodecException("TLV array count out of bounds: $count")
                 val items = ArrayList<LuaValue>(count)
                 repeat(count) { items.add(readValue(reader, counter, depth + 1)) }
                 LuaValue.Array(items)
             }
             TAG_MAP -> {
                 val count = reader.readU32Le()
-                if (count < 0 || count > NODES_MAX) throw CodecException("TLV map count out of bounds: $count")
+                if (count < 0 || count > NODES_MAX)
+                    throw CodecException("TLV map count out of bounds: $count")
                 val map = LinkedHashMap<String, LuaValue>(count)
                 repeat(count) {
                     val key = readValue(reader, counter, depth + 1)

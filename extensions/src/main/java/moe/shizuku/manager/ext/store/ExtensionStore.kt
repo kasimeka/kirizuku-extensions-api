@@ -224,9 +224,7 @@ class ExtensionStore(
 
     private fun readManifest(bytes: ByteArray, fileName: String): ManifestResult {
         if (bytes.size > ARCHIVE_BYTES_MAX) {
-            return ManifestResult.Err(
-                "package exceeds ${ARCHIVE_BYTES_MAX / (1024 * 1024)} MB limit"
-            )
+            return ManifestResult.Err("package exceeds $ARCHIVE_MIB_MAX MB limit")
         }
         if (fileName.endsWith(".lua", ignoreCase = true)) {
             return ManifestLoader.load(bytes.toString(Charsets.UTF_8))
@@ -244,9 +242,7 @@ class ExtensionStore(
         sourceRepo: String? = null,
     ): InstallResult {
         if (bytes.size > ARCHIVE_BYTES_MAX) {
-            return InstallResult.Err(
-                "package exceeds ${ARCHIVE_BYTES_MAX / (1024 * 1024)} MB limit"
-            )
+            return InstallResult.Err("package exceeds $ARCHIVE_MIB_MAX MB limit")
         }
         val files =
             if (fileName.endsWith(".lua", ignoreCase = true)) {
@@ -375,7 +371,8 @@ class ExtensionStore(
 
         private const val PREFS_NAME = "lua_extensions"
         private const val EXTENSIONS_DIR = "extensions"
-        const val ARCHIVE_BYTES_MAX = 8 * 1024 * 1024
+        private const val ARCHIVE_MIB_MAX = 8
+        const val ARCHIVE_BYTES_MAX = ARCHIVE_MIB_MAX * 1024 * 1024
         private const val UNPACKED_BYTES_MAX = 16 * 1024 * 1024
         private const val FILE_BYTES_MAX = 1024 * 1024
         private const val ENTRIES_MAX = 256
