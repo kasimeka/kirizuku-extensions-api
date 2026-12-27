@@ -3,8 +3,6 @@ local ui = kiri.ui
 local FOLDER_KEY = "folder"
 local FOLDER_DEFAULT = "/sdcard/Documents"
 local BACKUP_NAME = "notes.zip"
-local JOB_POLL_MS = 250
-local JOB_POLLS_MAX = 2400
 
 ---@alias Screen
 ---| { tag: "loading" }
@@ -70,8 +68,7 @@ end
 
 ---@param job integer
 local function follow_backup(job)
-  for _ = 1, JOB_POLLS_MAX do
-    local status = kiri.files.job { job = job }
+  for status in kiri.follow(kiri.files.job, { job = job }) do
     if not status.ok then
       show_failure(status.error)
       return
@@ -79,16 +76,12 @@ local function follow_backup(job)
     local state = status.value
     if state.state == "running" then
       show { tag = "backing_up", job = job, done = state.done_count, total = state.total_count }
-      kiri.sleep_ms(JOB_POLL_MS)
     elseif state.state == "conflict" then
       kiri.files.resolve { job = job, action = kiri.files.conflict_action.replace }
     else
       kiri.toast(state.state == "failed" and state.message or ("Backup " .. state.state))
-      load_notes()
-      return
     end
   end
-  kiri.files.cancel { job = job }
   load_notes()
 end
 

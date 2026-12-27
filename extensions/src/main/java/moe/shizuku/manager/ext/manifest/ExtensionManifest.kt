@@ -48,7 +48,7 @@ data class ExtensionManifest(
 
     companion object {
         /** The one extension API this app runs. */
-        const val CURRENT_API_VERSION: Int = 4
+        const val CURRENT_API_VERSION: Int = 5
         const val DEFAULT_ENTRY: String = "init.lua"
         const val DEFAULT_ICON: String = "outlined.extension"
     }

@@ -13,8 +13,25 @@ data class UiScreenNode(
     val fabMenu: UiFabMenu? = null,
     val drawer: UiDrawer? = null,
     val bottomBar: UiBottomBar? = null,
+    /** Covers the rest of the screen, bars included. */
+    val viewer: UiImageViewer? = null,
     val dimmed: Boolean = false,
 )
+
+/** One picture: the `thumbnail` of a `files.read` entry, or the uri of a file the user picked. */
+data class UiPicture(val source: String, val title: String)
+
+/** Pictures side by side, of which the one at [index] is shown. */
+data class UiImageViewer(
+    val id: String,
+    val pictures: List<UiPicture>,
+    val index: Int,
+    val actions: List<UiAction> = emptyList(),
+) {
+    init {
+        require(index in pictures.indices) { "no picture at $index of ${pictures.size}" }
+    }
+}
 
 /** What stays below the part that scrolls: [buttons] side by side, with [child] above them. */
 data class UiBottomBar(val buttons: List<UiNode.Button>, val child: UiNode? = null)
@@ -224,9 +241,7 @@ sealed interface UiNode {
         val supporting: String? = null,
         val icon: String? = null,
         val iconDrawable: String? = null,
-        /**
-         * The `thumbnail` of a `files.read` entry, drawn in place of the icon once there is one.
-         */
+        /** As the source of a [UiPicture]; drawn in place of the icon once there is a picture. */
         val thumbnail: String? = null,
         val trailingChevron: Boolean = false,
         val trailingText: String? = null,

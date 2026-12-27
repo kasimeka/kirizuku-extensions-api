@@ -7,17 +7,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel as cancelScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import moe.shizuku.manager.ext.api.ApiContract
 import moe.shizuku.manager.ext.api.ApiErrorCode
 import moe.shizuku.manager.ext.api.ApiMethod
 import moe.shizuku.manager.ext.api.ApiResult
+import moe.shizuku.manager.ext.api.Followed
 import moe.shizuku.manager.ext.cap.CallContext
 import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.cap.CapabilityRegistry
@@ -88,6 +93,8 @@ class ExtensionSession(
     private val permissions: ExtensionPermissions? = null,
     private val permissionHandler: (suspend (UiPermissionRequest) -> ExtensionGrant)? = null,
     private val logger: ExtensionLogger = ExtensionLogger.NOOP,
+    /** How long an extension waits at most for a change, or for its screen to be shown. */
+    private val waitMsMax: Long = WAIT_MS_MAX,
 ) : AutoCloseable {
     private val vmExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "kiri-lua-${manifest.id.value}").apply { isDaemon = true }
@@ -118,6 +125,18 @@ class ExtensionSession(
 
     private val _navRequest = MutableStateFlow<UiNavRequest?>(null)
     val navRequest: StateFlow<UiNavRequest?> = _navRequest.asStateFlow()
+
+    private val isShown = MutableStateFlow(true)
+    private val answeredNs = mutableMapOf<String, Long>()
+    private var followsOpen = 0
+
+    /**
+     * While it is not, nothing wakes the extension by itself: neither what it follows nor its own
+     * `kiri.sleep_ms`.
+     */
+    fun setShown(shown: Boolean) {
+        isShown.value = shown
+    }
 
     fun consumeNavRequest() {
         _navRequest.value = null
@@ -209,6 +228,9 @@ class ExtensionSession(
         )
     }
 
+    /** Whether the user picked the file at [uri], or this extension made it. */
+    fun isPicked(uri: String): Boolean = uri in callContext.pickedUris
+
     fun dispatchResume() {
         dispatch(LuaValue.map("type" to LuaValue.of("resume")))
     }
@@ -249,8 +271,10 @@ class ExtensionSession(
                     runCatching { awaitPicker(method, args) }
                 } else if (slice == CoreFunctions.SLICE && isNavMethod(method)) {
                     runCatching { dispatchNav(method, args) }
+                } else if (slice == CoreFunctions.SLICE && method == "sleep") {
+                    runCatching { sleep(args) }
                 } else if (slice == ApiContract.SLICE) {
-                    runCatching { callApi(method, args) }
+                    runCatching { callApi(method, args, jobMap["follow"]) }
                 } else {
                     runCatching {
                         withContext(Dispatchers.IO) {
@@ -290,7 +314,7 @@ class ExtensionSession(
         }
     }
 
-    private suspend fun callApi(path: String, args: LuaValue): LuaValue {
+    private suspend fun callApi(path: String, args: LuaValue, follow: LuaValue?): LuaValue {
         val method = capabilities.apiMethod(callContext, path)
         val canAsk = permissions != null || permissionHandler != null
         val settled =
@@ -299,10 +323,68 @@ class ExtensionSession(
                 permissions?.check(manifest.id, method.capability) == true
         val granted = settled || requestGrant(method.capability, path)
         return if (granted) {
-            withContext(Dispatchers.IO) { capabilities.invokeApi(callContext, path, args) }
+            val followed =
+                if (follow == null) null else capabilities.followed(callContext, path, args)
+            if (followed == null) {
+                withContext(Dispatchers.IO) { capabilities.invokeApi(callContext, path, args) }
+            } else {
+                answerAfter(follow.asIntOrNull(), followed, path, args)
+            }
         } else {
             ApiResult.error(ApiErrorCode.DENIED, "permission denied: ${method.capability.label}")
         }
+    }
+
+    /**
+     * The next answer to one that follows, who has seen the changes up to number [seen]: at once
+     * for the first, then after a change, or after [WAIT_MS_MAX] without one.
+     */
+    private suspend fun answerAfter(
+        seen: Int?,
+        followed: Followed,
+        path: String,
+        args: LuaValue,
+    ): LuaValue {
+        if (seen != null) {
+            if (followsOpen >= FOLLOWS_MAX) {
+                return ApiResult.error(
+                    ApiErrorCode.BUSY,
+                    "$FOLLOWS_MAX things are followed already",
+                )
+            }
+            followsOpen += 1
+            try {
+                withTimeoutOrNull(waitMsMax) { awaitNews(seen, followed, path) }
+            } finally {
+                followsOpen -= 1
+            }
+        }
+        // Read before the state is, so that a change from here on counts as not seen.
+        val now = followed.changes.count.value
+        val isOver = followed.isOver()
+        val answer = withContext(Dispatchers.IO) { capabilities.invokeApi(callContext, path, args) }
+        answeredNs[path] = System.nanoTime()
+        val fields = answer.asMapOrNull().orEmpty()
+        return if (isOver) answer else LuaValue.MapVal(fields + ("seen" to LuaValue.of(now)))
+    }
+
+    /**
+     * Changes that come faster than [ANSWER_SPACING_MS] are answered together, since each answer
+     * rebuilds the screen; the end waits neither for that nor for the screen.
+     */
+    private suspend fun awaitNews(seen: Int, followed: Followed, path: String) {
+        val changes = followed.changes.count
+        changes.first { it != seen }
+        val sinceMs = (System.nanoTime() - (answeredNs[path] ?: 0)) / NS_PER_MS
+        withTimeoutOrNull(ANSWER_SPACING_MS - sinceMs) { changes.first { followed.isOver() } }
+        changes.combine(isShown) { _, shown -> shown || followed.isOver() }.first { it }
+    }
+
+    private suspend fun sleep(args: LuaValue): LuaValue {
+        val ms = args.asMapOrNull()?.get("ms").asIntOrNull() ?: 0
+        delay(ms.coerceIn(0, SLEEP_MS_MAX).toLong())
+        withTimeoutOrNull(waitMsMax) { isShown.first { it } }
+        return LuaValue.Bool(true)
     }
 
     private fun fail(error: LuaError) {
@@ -445,11 +527,20 @@ class ExtensionSession(
         _permissionRequest.value = null
         _navRequest.value = null
         scope.cancelScope()
+        callContext.streams.close()
         logger.log(ExtensionLogEvent.UNLOADED, manifest.id.value)
         vmExecutor.execute {
             val _ = runCatching { vm?.close() }
             vm = null
             vmExecutor.shutdown()
         }
+    }
+
+    private companion object {
+        const val ANSWER_SPACING_MS = 100L
+        const val WAIT_MS_MAX = 5 * 60_000L
+        const val FOLLOWS_MAX = 16
+        const val NS_PER_MS = 1_000_000L
+        const val SLEEP_MS_MAX = 60_000
     }
 }

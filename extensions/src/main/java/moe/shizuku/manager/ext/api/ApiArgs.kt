@@ -3,6 +3,7 @@ package moe.shizuku.manager.ext.api
 import moe.shizuku.manager.ext.vm.LuaValue
 import moe.shizuku.manager.ext.vm.asArrayOrNull
 import moe.shizuku.manager.ext.vm.asBoolOrNull
+import moe.shizuku.manager.ext.vm.asBytesOrNull
 import moe.shizuku.manager.ext.vm.asLongOrNull
 import moe.shizuku.manager.ext.vm.asMapOrNull
 import moe.shizuku.manager.ext.vm.asStrOrNull
@@ -65,6 +66,11 @@ class ApiArgs private constructor(private val fields: Map<String, LuaValue>) {
 
     fun text(name: String, lengthMax: Int = TEXT_LENGTH_MAX): String =
         required(name, textOrNull(name, lengthMax))
+
+    fun bytesOrNull(name: String): ByteArray? =
+        optional(name, "text or bytes") { value ->
+            value.asBytesOrNull() ?: value.asStrOrNull()?.toByteArray()
+        }
 
     fun flagOrNull(name: String): Boolean? = optional(name, "true or false") { it.asBoolOrNull() }
 

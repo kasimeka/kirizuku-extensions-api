@@ -4,10 +4,13 @@ import moe.shizuku.manager.ext.api.ApiArgs
 import moe.shizuku.manager.ext.api.ApiCall
 import moe.shizuku.manager.ext.api.ApiContract
 import moe.shizuku.manager.ext.api.ApiErrorCode
+import moe.shizuku.manager.ext.api.ApiException
+import moe.shizuku.manager.ext.api.ApiFollower
 import moe.shizuku.manager.ext.api.ApiHandler
 import moe.shizuku.manager.ext.api.ApiMethod
 import moe.shizuku.manager.ext.api.ApiNamespace
 import moe.shizuku.manager.ext.api.ApiResult
+import moe.shizuku.manager.ext.api.Followed
 import moe.shizuku.manager.ext.api.refuse
 import moe.shizuku.manager.ext.vm.LuaValue
 
@@ -22,6 +25,19 @@ class CapabilityRegistry(
                 val path = "${namespace.name}.$name"
                 require(path in ApiContract.methods) { "kiri.$path is not in the contract" }
                 require(put(path, handler) == null) { "kiri.$path has two handlers" }
+            }
+        }
+    }
+
+    private val followers: Map<String, ApiFollower> = buildMap {
+        for (namespace in namespaces) {
+            for (name in namespace.handlers.keys) {
+                val path = "${namespace.name}.$name"
+                val follower = namespace.followers[name]
+                require((follower != null) == ApiContract.methods.getValue(path).isFollowed) {
+                    "kiri.$path is followed on one side only"
+                }
+                if (follower != null) put(path, follower)
             }
         }
     }
@@ -46,6 +62,17 @@ class CapabilityRegistry(
             )
         }
         return method
+    }
+
+    /** What the call reads from; null when it cannot be followed or there is no such thing. */
+    fun followed(ctx: CallContext, path: String, args: LuaValue): Followed? {
+        apiMethod(ctx, path)
+        val fields = ApiArgs.parse(args) ?: return null
+        return try {
+            followers[path]?.invoke(ApiCall(ctx, fields))
+        } catch (_: ApiException) {
+            null
+        }
     }
 
     /**

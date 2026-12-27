@@ -85,7 +85,8 @@ return {
         return { job = 5 }
       end,
       job = function()
-        return table.remove(states, 1)
+        local state = table.remove(states, 1)
+        return #states > 0 and t.more(state) or state
       end,
     }
     t.with_host(folder(t, calls, job), function(host)

@@ -9,6 +9,8 @@ data class ApiMethod(
     val name: String,
     val capability: Capability,
     val gate: Gate,
+    /** Whether `kiri.follow` takes it. */
+    val isFollowed: Boolean = false,
 ) {
     enum class Gate {
         /** The manifest's declaration is enough. */
@@ -50,7 +52,8 @@ object ApiContract {
                     prompted("launch", "start", "broadcast")
                 },
                 namespace("apks", Capability.MERGESPLITS) {
-                    declared("open", "merge", "job", "cancel")
+                    declared("open", "merge", "cancel")
+                    followed("job")
                 },
                 namespace("app", Capability.APP) {
                     declared("status", "opened")
@@ -62,7 +65,7 @@ object ApiContract {
                 },
                 namespace("appops", Capability.APPOPS) {
                     declared("modes", "denied")
-                    prompted("set_mode", "set_blocked")
+                    prompted("set_mode", "set_modes", "set_blocked")
                 },
                 namespace("apps", Capability.APPS_READ) {
                     declared("installed", "copies", "launchable")
@@ -85,12 +88,15 @@ object ApiContract {
                 },
                 namespace("files", Capability.FILES_READ) {
                     declared("status", "storages", "can_install")
-                    declared("found", "found_paths", "stop_search")
-                    prompted("list", "names", "search", "stat", "preview", "read_text")
-                    prompted("archive_entries", "open_with", "install")
+                    declared("stop_search")
+                    followed("found")
+                    followed("found_paths")
+                    prompted("list", "names", "search", "stat", "preview", "read_text", "open")
+                    prompted("archive_entries", "open_with", "share", "install")
                 },
                 namespace("files", Capability.FILES_WRITE) {
-                    declared("job", "resolve", "cancel")
+                    declared("resolve", "cancel")
+                    followed("job")
                     prompted(
                         "mkdir",
                         "create_file",
@@ -98,8 +104,13 @@ object ApiContract {
                         "chmod",
                         "chown",
                         "write_text",
+                        "write",
                         "start",
                     )
+                },
+                namespace("gallery", Capability.GALLERY) { declared("save") },
+                namespace("storage", Capability.STORAGE) {
+                    declared("write", "open", "list", "share", "delete")
                 },
                 namespace("firewall", Capability.FIREWALL) {
                     declared("status", "rules")
@@ -111,13 +122,13 @@ object ApiContract {
                 },
                 namespace("installer", Capability.INSTALLER) {
                     declared("options", "save_options", "users", "take_inbox", "stage", "inspect")
-                    declared("job", "cancel", "open_app")
+                    declared("cancel", "open_app")
+                    followed("job")
                     prompted("start_server", "start")
                 },
                 namespace("logcat", Capability.LOGCAT) {
+                    followed("capture")
                     declared(
-                        "status",
-                        "lines",
                         "dismiss_stop",
                         "apps",
                         "sessions",
@@ -153,7 +164,8 @@ object ApiContract {
                     prompted("check", "take")
                 },
                 namespace("shell", Capability.SHELL) {
-                    declared("open", "poll", "clear", "suggestions", "complete", "library")
+                    declared("open", "clear", "suggestions", "complete", "library")
+                    followed("output")
                     prompted("run", "stop")
                 },
                 namespace("shortcuts", Capability.SHORTCUTS) {
@@ -182,7 +194,10 @@ object ApiContract {
 
     /** The chunk that turns the prelude's templates into `kiri.<namespace>`. */
     fun luaInstall(): String =
-        methods.keys.joinToString(prefix = "kiri._install_api({ ", postfix = " })") { "\"$it\"" }
+        methods.keys.joinToString(prefix = "kiri._install_api({ ", postfix = " }, ") { "\"$it\"" } +
+            methods.values
+                .filter { it.isFollowed }
+                .joinToString(prefix = "{ ", postfix = " })") { "[\"${it.path}\"] = true" }
 
     private class NamespaceScope(
         private val namespace: String,
@@ -193,6 +208,17 @@ object ApiContract {
         fun declared(vararg names: String) = add(names, ApiMethod.Gate.DECLARED)
 
         fun prompted(vararg names: String) = add(names, ApiMethod.Gate.PROMPTED)
+
+        /**
+         * After one of the others, for a function of theirs, or by itself for one that is declared.
+         */
+        fun followed(name: String) {
+            val known = methods.indexOfFirst { it.name == name }
+            val method =
+                ApiMethod(namespace, name, capability, ApiMethod.Gate.DECLARED, isFollowed = true)
+            if (known < 0) methods += method
+            else methods[known] = methods[known].copy(isFollowed = true)
+        }
 
         private fun add(names: Array<out String>, gate: ApiMethod.Gate) {
             names.mapTo(methods) { ApiMethod(namespace, it, capability, gate) }

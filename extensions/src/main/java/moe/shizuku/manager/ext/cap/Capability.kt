@@ -43,6 +43,24 @@ data class Capability(
                     "List apps, labels, and users",
                 )
             )
+        val STORAGE =
+            register(
+                Capability(
+                    "storage",
+                    RiskLevel.STANDARD,
+                    "Own files",
+                    "Keep files that no other app can see",
+                )
+            )
+        val GALLERY =
+            register(
+                Capability(
+                    "gallery",
+                    RiskLevel.STANDARD,
+                    "Save pictures",
+                    "Add pictures to your gallery",
+                )
+            )
         val CLIPBOARD_READ =
             register(
                 Capability(

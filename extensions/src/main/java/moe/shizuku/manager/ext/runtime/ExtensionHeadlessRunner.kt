@@ -30,35 +30,37 @@ class ExtensionHeadlessRunner(
     ): LuaResult<LuaValue> {
         val ctx = CallContext(extensionId = manifest.id, granted = manifest.capabilities)
         val hostCall = LuaVmBoot.hostCall(ctx, capabilities, permissions, moduleLoader)
-        LuaVm(limits).use { vm ->
-            LuaVmBoot.boot(vm, manifest, preludeSource, entrySource, hostCall)?.let { error ->
-                logger.log(
-                    ExtensionLogEvent.LOAD_FAILED,
-                    manifest.id.value,
-                    ExtensionLogContext(detail = error.message, hook = hookName),
-                )
-                return LuaResult.Err(error)
+        ctx.streams.use {
+            LuaVm(limits).use { vm ->
+                LuaVmBoot.boot(vm, manifest, preludeSource, entrySource, hostCall)?.let { error ->
+                    logger.log(
+                        ExtensionLogEvent.LOAD_FAILED,
+                        manifest.id.value,
+                        ExtensionLogContext(detail = error.message, hook = hookName),
+                    )
+                    return LuaResult.Err(error)
+                }
+                val result =
+                    vm.call(
+                        "kiri._hook",
+                        LuaValue.map("name" to LuaValue.of(hookName), "arg" to arg),
+                        hostCall,
+                    )
+                if (result is LuaResult.Err) {
+                    val event =
+                        if (result.error is LuaError.BudgetExceeded) {
+                            ExtensionLogEvent.BUDGET_EXCEEDED
+                        } else {
+                            ExtensionLogEvent.HOOK_FAILED
+                        }
+                    logger.log(
+                        event,
+                        manifest.id.value,
+                        ExtensionLogContext(detail = result.error.message, hook = hookName),
+                    )
+                }
+                return result
             }
-            val result =
-                vm.call(
-                    "kiri._hook",
-                    LuaValue.map("name" to LuaValue.of(hookName), "arg" to arg),
-                    hostCall,
-                )
-            if (result is LuaResult.Err) {
-                val event =
-                    if (result.error is LuaError.BudgetExceeded) {
-                        ExtensionLogEvent.BUDGET_EXCEEDED
-                    } else {
-                        ExtensionLogEvent.HOOK_FAILED
-                    }
-                logger.log(
-                    event,
-                    manifest.id.value,
-                    ExtensionLogContext(detail = result.error.message, hook = hookName),
-                )
-            }
-            return result
         }
     }
 }

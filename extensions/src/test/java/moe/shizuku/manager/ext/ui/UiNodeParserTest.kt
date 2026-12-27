@@ -3,6 +3,7 @@ package moe.shizuku.manager.ext.ui
 import moe.shizuku.manager.ext.vm.LuaValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -360,5 +361,30 @@ class UiNodeParserTest {
         val screen = UiNodeParser.parseScreen(LuaValue.map("drawer" to drawer))
 
         assertEquals("remove", screen.drawer?.sections?.single()?.items?.single()?.action?.id)
+    }
+
+    private fun viewer(index: Int?, vararg sources: String): UiImageViewer? =
+        UiNodeParser.parseScreen(
+                LuaValue.map(
+                    "viewer" to
+                        LuaValue.map(
+                            "id" to LuaValue.of("pictures"),
+                            "index" to (index?.let { LuaValue.of(it.toLong()) } ?: LuaValue.Nil),
+                            "pictures" to
+                                LuaValue.Array(
+                                    sources.map { LuaValue.map("source" to LuaValue.of(it)) }
+                                ),
+                        )
+                )
+            )
+            .viewer
+
+    @Test
+    fun `a viewer counts from one and stays within its pictures`() {
+        assertEquals(1, viewer(2, "a", "b")?.index)
+        assertEquals(0, viewer(null, "a", "b")?.index)
+        assertEquals(1, viewer(9, "a", "b")?.index)
+        assertEquals(0, viewer(-3, "a", "b")?.index)
+        assertNull(viewer(1))
     }
 }

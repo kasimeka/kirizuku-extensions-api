@@ -24,6 +24,7 @@ object UiNodeParser {
     private const val DRAWER_SECTIONS_MAX = 16
     private const val DRAWER_ITEMS_MAX = 128
     private const val TEXT_LINES_MAX = 200
+    private const val PICTURES_MAX = 1_024
 
     private const val SPACING_DP = 8
     private const val SWATCH_RADIUS_DP = 12
@@ -63,8 +64,25 @@ object UiNodeParser {
             fabMenu = map["fab_menu"]?.let { parseFabMenu(it) },
             drawer = map["drawer"]?.let { parseDrawer(it) },
             bottomBar = map["bottom_bar"]?.let { parseBottomBar(it, counter) },
+            viewer = map["viewer"]?.let(::parseImageViewer),
             dimmed = map["dimmed"].asBoolOrNull() == true,
         )
+    }
+
+    private fun parseImageViewer(raw: LuaValue): UiImageViewer? {
+        val m = raw.asMapOrNull() ?: return null
+        val id = m["id"].asStrOrNull() ?: return null
+        val pictures =
+            m["pictures"].asArrayOrNull().orEmpty().take(PICTURES_MAX).map { entry ->
+                val picture = entry.asMapOrNull().orEmpty()
+                UiPicture(
+                    source = picture["source"].asStrOrNull().orEmpty(),
+                    title = picture["title"].asStrOrNull().orEmpty(),
+                )
+            }
+        if (pictures.isEmpty()) return null
+        val index = (m["index"].asIntOrNull() ?: 1).coerceIn(1, pictures.size) - 1
+        return UiImageViewer(id, pictures, index, parseActions(m["actions"]))
     }
 
     private fun parseBottomBar(raw: LuaValue, counter: Counter): UiBottomBar? {

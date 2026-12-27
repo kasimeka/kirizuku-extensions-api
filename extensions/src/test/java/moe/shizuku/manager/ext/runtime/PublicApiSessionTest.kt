@@ -2,10 +2,13 @@ package moe.shizuku.manager.ext.runtime
 
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import moe.shizuku.manager.ext.api.ApiNamespace
+import moe.shizuku.manager.ext.api.Changes
+import moe.shizuku.manager.ext.api.Followed
 import moe.shizuku.manager.ext.api.apiNamespace
 import moe.shizuku.manager.ext.api.lua
 import moe.shizuku.manager.ext.cap.Capability
@@ -200,5 +203,161 @@ class PublicApiSessionTest {
 
     private companion object {
         const val ANSWER_MS_MAX = 10_000L
+    }
+
+    /**
+     * A job that a test drives by hand, and an extension that writes down each state it hears of.
+     */
+    private class FollowedJob {
+        private val changes = Changes()
+        @Volatile private var state = "0"
+        val asked = AtomicInteger()
+
+        fun become(next: String) {
+            state = next
+            changes.mark()
+        }
+
+        val files =
+            apiNamespace("files") {
+                onFollowed("job", { Followed(changes) { state == "over" } }) {
+                    asked.incrementAndGet()
+                    state.lua()
+                }
+            }
+    }
+
+    private fun follow(
+        job: FollowedJob,
+        waitMsMax: Long = ANSWER_MS_MAX,
+        work: suspend (ExtensionSession) -> Unit,
+    ) {
+        val entry =
+            """
+            return {
+              init = function()
+                kiri.spawn(function()
+                  local heard = ""
+                  for result in kiri.follow(kiri.files.job, { job = 1 }) do
+                    heard = heard .. " " .. result.value
+                    kiri.commit({ heard = heard })
+                  end
+                  kiri.commit({ heard = heard .. " end" })
+                end)
+                return { heard = "" }
+              end,
+              view = function(state)
+                return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = "t" }), body = kiri.ui.text({ text = state.heard }) })
+              end,
+            }
+            """
+                .trimIndent()
+        ExtensionSession(
+                manifest = manifest(setOf(Capability.FILES_WRITE)),
+                preludeSource = File("src/main/assets/extensions/_prelude.lua").readText(),
+                entrySource = entry,
+                moduleLoader = { null },
+                capabilities = CapabilityRegistry({ _, _, _ -> LuaValue.Nil }, listOf(job.files)),
+                waitMsMax = waitMsMax,
+            )
+            .use {
+                it.start()
+                runBlocking { withTimeout(ANSWER_MS_MAX) { work(it) } }
+            }
+    }
+
+    private suspend fun ExtensionSession.awaitHeard(text: String) = state.first {
+        answerIn(it) == text
+    }
+
+    @Test
+    fun `one that follows hears of each change, and of the end once`() {
+        val job = FollowedJob()
+        follow(job) { session ->
+            val _ = session.awaitHeard(" 0")
+            job.become("1")
+            val _ = session.awaitHeard(" 0 1")
+            job.become("over")
+            val _ = session.awaitHeard(" 0 1 over end")
+        }
+        assertEquals(3, job.asked.get())
+    }
+
+    @Test
+    fun `a screen that is not shown hears nothing before the end`() {
+        val job = FollowedJob()
+        follow(job) { session ->
+            val _ = session.awaitHeard(" 0")
+            session.setShown(false)
+            repeat(50) { job.become("$it") }
+            job.become("over")
+            val _ = session.awaitHeard(" 0 over end")
+        }
+        assertEquals(2, job.asked.get())
+    }
+
+    @Test
+    fun `a screen that is shown again hears where things stand`() {
+        val job = FollowedJob()
+        follow(job) { session ->
+            val _ = session.awaitHeard(" 0")
+            session.setShown(false)
+            job.become("1")
+            job.become("2")
+            session.setShown(true)
+            val _ = session.awaitHeard(" 0 2")
+        }
+        assertEquals(2, job.asked.get())
+    }
+
+    @Test
+    fun `what init starts finds the state that init returns`() {
+        val entry =
+            """
+            return {
+              init = function()
+                kiri.spawn(function()
+                  local state = kiri.state()
+                  state.heard = "found " .. state.heard
+                  kiri.commit(state)
+                end)
+                return { heard = "state" }
+              end,
+              view = function(state)
+                return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = "t" }), body = kiri.ui.text({ text = state.heard }) })
+              end,
+            }
+            """
+                .trimIndent()
+        ExtensionSession(
+                manifest = manifest(emptySet()),
+                preludeSource = File("src/main/assets/extensions/_prelude.lua").readText(),
+                entrySource = entry,
+                moduleLoader = { null },
+                capabilities = CapabilityRegistry({ _, _, _ -> LuaValue.Nil }, emptyList()),
+            )
+            .use {
+                it.start()
+                runBlocking {
+                    withTimeout(ANSWER_MS_MAX) {
+                        val _ = it.awaitHeard("found state")
+                    }
+                }
+            }
+    }
+
+    @Test
+    fun `a wait without a change ends with where things stand`() {
+        val job = FollowedJob()
+        follow(job, waitMsMax = 20) { session ->
+            session.setShown(false)
+            val _ = session.awaitHeard(" 0 0 0")
+        }
+    }
+
+    @Test
+    fun `only what can be followed is, and only where it can wait`() {
+        val refused = run("""kiri.files.status(); return kiri.follow(kiri.files.status)""")
+        assertTrue(refused, "can be followed" in refused)
     }
 }

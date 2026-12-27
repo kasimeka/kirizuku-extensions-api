@@ -1,6 +1,8 @@
 package moe.shizuku.manager.ext.vm
 
-import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.CharacterCodingException
 import java.nio.charset.StandardCharsets
 
 /** Binary TLV codec matching `manager/src/main/rust/lua/cshim/kiri_lua_shim.c` byte-for-byte. */
@@ -22,13 +24,12 @@ object LuaTlv {
     private const val INT64_BYTES: Int = 8
     private const val UINT32_BYTES: Int = 4
     private const val BYTE_MASK: Int = 0xFF
-    private const val LONG_BYTE_MASK: Long = 0xFFL
-    private const val BITS_PER_BYTE: Int = 8
+    private const val BYTES_AT_FIRST: Int = 1024
 
     class CodecException(message: String) : IllegalArgumentException(message)
 
     fun encode(value: LuaValue): ByteArray {
-        val out = ByteArrayOutputStream(64)
+        val out = Writer()
         val counter = Counter()
         writeValue(out, value, counter, depth = 0)
         return out.toByteArray()
@@ -58,28 +59,50 @@ object LuaTlv {
         }
     }
 
-    private fun checkSize(out: ByteArrayOutputStream, extra: Int) {
-        if (extra > BYTES_MAX || out.size() > BYTES_MAX - extra) {
-            throw CodecException("TLV payload exceeds $BYTES_MAX bytes")
-        }
-    }
+    private class Writer {
+        private var buffer: ByteBuffer =
+            ByteBuffer.allocate(BYTES_AT_FIRST).order(ByteOrder.LITTLE_ENDIAN)
 
-    private fun writeU32Le(out: ByteArrayOutputStream, value: Int) {
-        checkSize(out, UINT32_BYTES)
-        for (i in 0 until UINT32_BYTES) {
-            out.write((value ushr (i * BITS_PER_BYTE)) and BYTE_MASK)
+        /** The buffer with room for [extra] more bytes. */
+        private fun roomFor(extra: Int): ByteBuffer {
+            val used = buffer.position()
+            if (extra > BYTES_MAX - used)
+                throw CodecException("TLV payload exceeds $BYTES_MAX bytes")
+            if (extra > buffer.remaining()) {
+                val size = maxOf(buffer.capacity() * 2, used + extra).coerceAtMost(BYTES_MAX)
+                val larger = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
+                buffer = larger.put(buffer.array(), 0, used)
+            }
+            return buffer
         }
-    }
 
-    private fun writeU64Le(out: ByteArrayOutputStream, value: Long) {
-        checkSize(out, INT64_BYTES)
-        for (i in 0 until INT64_BYTES) {
-            out.write(((value ushr (i * BITS_PER_BYTE)) and LONG_BYTE_MASK).toInt())
+        fun tag(tag: Int) {
+            val _ = roomFor(1).put(tag.toByte())
         }
+
+        fun tagged(tag: Int, value: Long) {
+            val _ = roomFor(1 + INT64_BYTES).put(tag.toByte()).putLong(value)
+        }
+
+        fun tagged(tag: Int, count: Int) {
+            val _ = roomFor(1 + UINT32_BYTES).put(tag.toByte()).putInt(count)
+        }
+
+        fun tagged(tag: Int, bytes: ByteArray) {
+            val _ =
+                roomFor(1 + UINT32_BYTES + bytes.size)
+                    .put(tag.toByte())
+                    .putInt(bytes.size)
+                    .put(bytes)
+        }
+
+        fun text(text: String) = tagged(TAG_STR, text.toByteArray(StandardCharsets.UTF_8))
+
+        fun toByteArray(): ByteArray = buffer.array().copyOf(buffer.position())
     }
 
     private fun writeValue(
-        out: ByteArrayOutputStream,
+        out: Writer,
         value: LuaValue,
         counter: Counter,
         depth: Int,
@@ -89,65 +112,39 @@ object LuaTlv {
         }
         counter.next()
         when (value) {
-            LuaValue.Nil -> {
-                checkSize(out, 1)
-                out.write(TAG_NIL)
-            }
-            is LuaValue.Bool -> {
-                checkSize(out, 1)
-                out.write(if (value.value) TAG_TRUE else TAG_FALSE)
-            }
-            is LuaValue.IntVal -> {
-                checkSize(out, 1 + INT64_BYTES)
-                out.write(TAG_INT64)
-                writeU64Le(out, value.value)
-            }
-            is LuaValue.DoubleVal -> {
-                checkSize(out, 1 + INT64_BYTES)
-                out.write(TAG_F64)
-                writeU64Le(out, java.lang.Double.doubleToRawLongBits(value.value))
-            }
-            is LuaValue.Str -> {
-                val utf8 = value.value.toByteArray(StandardCharsets.UTF_8)
-                checkSize(out, 1 + UINT32_BYTES + utf8.size)
-                out.write(TAG_STR)
-                writeU32Le(out, utf8.size)
-                out.write(utf8)
-            }
-            is LuaValue.Bytes -> {
-                checkSize(out, 1 + UINT32_BYTES + value.value.size)
-                out.write(TAG_BYTES)
-                writeU32Le(out, value.value.size)
-                out.write(value.value)
-            }
+            LuaValue.Nil -> out.tag(TAG_NIL)
+            is LuaValue.Bool -> out.tag(if (value.value) TAG_TRUE else TAG_FALSE)
+            is LuaValue.IntVal -> out.tagged(TAG_INT64, value.value)
+            is LuaValue.DoubleVal ->
+                out.tagged(TAG_F64, java.lang.Double.doubleToRawLongBits(value.value))
+            is LuaValue.Str -> out.text(value.value)
+            is LuaValue.Bytes -> out.tagged(TAG_BYTES, value.value)
             is LuaValue.Array -> {
                 if (value.items.size > NODES_MAX) {
                     throw CodecException("TLV array exceeds $NODES_MAX items")
                 }
-                checkSize(out, 1 + UINT32_BYTES)
-                out.write(TAG_ARRAY)
-                writeU32Le(out, value.items.size)
+                out.tagged(TAG_ARRAY, value.items.size)
                 value.items.forEach { writeValue(out, it, counter, depth + 1) }
             }
             is LuaValue.MapVal -> {
                 if (value.entries.size > NODES_MAX) {
                     throw CodecException("TLV map exceeds $NODES_MAX entries")
                 }
-                checkSize(out, 1 + UINT32_BYTES)
-                out.write(TAG_MAP)
-                writeU32Le(out, value.entries.size)
+                out.tagged(TAG_MAP, value.entries.size)
                 value.entries.forEach { (key, entryVal) ->
-                    writeValue(out, LuaValue.Str(key), counter, depth + 1)
+                    counter.next()
+                    out.text(key)
                     writeValue(out, entryVal, counter, depth + 1)
                 }
             }
         }
     }
 
-    private class Reader(private val data: ByteArray) {
-        private var pos: Int = 0
+    private class Reader(data: ByteArray) {
+        private val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        private val decoder = StandardCharsets.UTF_8.newDecoder()
 
-        fun remaining(): Int = data.size - pos
+        fun remaining(): Int = buffer.remaining()
 
         private fun require(n: Int) {
             if (n < 0 || remaining() < n) {
@@ -157,35 +154,48 @@ object LuaTlv {
 
         fun readByte(): Int {
             require(1)
-            return data[pos++].toInt() and BYTE_MASK
+            return buffer.get().toInt() and BYTE_MASK
         }
 
         fun readU32Le(): Int {
             require(UINT32_BYTES)
-            var out = 0
-            for (i in 0 until UINT32_BYTES) {
-                out = out or ((data[pos + i].toInt() and BYTE_MASK) shl (i * BITS_PER_BYTE))
-            }
-            pos += UINT32_BYTES
-            return out
+            return buffer.getInt()
         }
 
         fun readU64Le(): Long {
             require(INT64_BYTES)
-            var out = 0L
-            for (i in 0 until INT64_BYTES) {
-                out = out or ((data[pos + i].toLong() and LONG_BYTE_MASK) shl (i * BITS_PER_BYTE))
-            }
-            pos += INT64_BYTES
-            return out
+            return buffer.getLong()
         }
 
         fun readBytes(n: Int): ByteArray {
             require(n)
-            val slice = data.copyOfRange(pos, pos + n)
-            pos += n
-            return slice
+            return ByteArray(n).also {
+                val _ = buffer.get(it)
+            }
         }
+
+        /** A string of Lua can hold any bytes, which decoded as text would be lost. */
+        fun readTextOrBytes(n: Int): LuaValue {
+            require(n)
+            val start = buffer.position()
+            val end = start + n
+            val bytes = buffer.array()
+            val text =
+                if ((start until end).all { bytes[it] >= 0 }) {
+                    String(bytes, start, n, StandardCharsets.ISO_8859_1)
+                } else {
+                    decoded(bytes, start, n) ?: return LuaValue.Bytes(readBytes(n))
+                }
+            val _ = buffer.position(end)
+            return LuaValue.Str(text)
+        }
+
+        private fun decoded(bytes: ByteArray, start: Int, n: Int): String? =
+            try {
+                decoder.decode(ByteBuffer.wrap(bytes, start, n)).toString()
+            } catch (_: CharacterCodingException) {
+                null
+            }
     }
 
     private fun readValue(reader: Reader, counter: Counter, depth: Int): LuaValue {
@@ -203,7 +213,7 @@ object LuaTlv {
                 val len = reader.readU32Le()
                 if (len < 0 || len > BYTES_MAX)
                     throw CodecException("TLV string length out of bounds: $len")
-                LuaValue.Str(String(reader.readBytes(len), StandardCharsets.UTF_8))
+                reader.readTextOrBytes(len)
             }
             TAG_BYTES -> {
                 val len = reader.readU32Le()

@@ -15,7 +15,7 @@ class LuaTestRunnerTest {
         try {
             File(dir, "manifest.lua")
                 .writeText(
-                    "return { id = 'demo', name = 'Demo', version = '1.0.0', api = 4, min_sdk = 24, entry = 'init.lua', capabilities = { 'prefs' } }"
+                    "return { id = 'demo', name = 'Demo', version = '1.0.0', api = 5, min_sdk = 24, entry = 'init.lua', capabilities = { 'prefs' } }"
                 )
             File(dir, "init.lua")
                 .writeText("return { value = function() return { a = 1, b = { c = 2 } } end }")

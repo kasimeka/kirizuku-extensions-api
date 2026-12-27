@@ -1,5 +1,7 @@
 package moe.shizuku.manager.ext.cap
 
+import moe.shizuku.manager.ext.api.ByteStreams
+import moe.shizuku.manager.ext.api.KeptLists
 import moe.shizuku.manager.ext.api.PickedUris
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.vm.LuaValue
@@ -8,6 +10,8 @@ data class CallContext(
     val extensionId: ExtensionId,
     val granted: Set<Capability>,
     val pickedUris: PickedUris = PickedUris(),
+    val streams: ByteStreams = ByteStreams(),
+    val lists: KeptLists = KeptLists(),
 )
 
 /** What stands behind the functions directly on `kiri`, which need no capability. */

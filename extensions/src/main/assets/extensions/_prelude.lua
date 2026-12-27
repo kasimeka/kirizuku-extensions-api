@@ -464,6 +464,13 @@ local ui = {
     end
     return make_node("bottom_bar", props)
   end,
+  image_viewer = function(props)
+    require_id("image_viewer", props)
+    if type(props.pictures) ~= "table" or #props.pictures == 0 then
+      error("ui.image_viewer requires a 'pictures' table", 2)
+    end
+    return make_node("image_viewer", props)
+  end,
   breadcrumbs = function(props)
     if type(props) ~= "table" or type(props.items) ~= "table" then
       error("ui.breadcrumbs requires an 'items' table", 2)
@@ -496,6 +503,7 @@ local function pump(co, ...)
       slice = yielded.slice,
       method = yielded.method,
       args = yielded.args,
+      follow = yielded.follow,
     }
   end
   return nil
@@ -519,14 +527,25 @@ local function drain_jobs()
   return jobs
 end
 
+-- Set while `init` runs: its work starts once there is a state for it to read.
+local spawned_by_init = nil
+
 function kiri.spawn(fn)
-  local co = coroutine.create(fn)
-  enqueue_job(pump(co))
+  if spawned_by_init ~= nil then
+    spawned_by_init[#spawned_by_init + 1] = fn
+    return
+  end
+  enqueue_job(pump(coroutine.create(fn)))
 end
+
+-- A view looks up dozens of texts, so the languages are asked of the host once each time it calls in.
+local languages_known = nil
 
 -- `kiri._core` and `kiri._core_await` carry the functions directly on `kiri`; the test library puts its own in their place.
 function kiri._core(method, args)
-  return host_call("core", method, args)
+  if method ~= "languages" then return host_call("core", method, args) end
+  languages_known = languages_known or host_call("core", method, args)
+  return languages_known
 end
 
 function kiri._core_await(method, args)
@@ -537,11 +556,16 @@ function kiri._core_await(method, args)
   return value
 end
 
--- `kiri._ask` carries every call of the public API; the test library puts its own in its place.
-function kiri._ask(path, args)
+-- `kiri._ask` carries every call of the public API; the test library puts its own in its place. `follow` is false for the first call of one that follows, then the number of the last change it knows.
+function kiri._ask(path, args, follow)
   if not in_spawned() then return host_call("api", path, args) end
-  local ok, value =
-    coroutine.yield { __kiri_await = true, slice = "api", method = path, args = args }
+  local ok, value = coroutine.yield {
+    __kiri_await = true,
+    slice = "api",
+    method = path,
+    args = args,
+    follow = follow,
+  }
   if not ok then error(value, 0) end
   return value
 end
@@ -557,7 +581,7 @@ local API_ENUMS = {
     archive_format = { "zip", "tar", "tar_gz" },
     conflict_action = { "skip", "replace", "keep_both", "merge" },
     conflict_scope = { "this_item", "apply_all" },
-    operation = { "copy", "move", "delete", "archive", "extract" },
+    operation = { "copy", "move", "delete", "archive", "extract", "save" },
     order = { "ascending", "descending" },
     sort = { "name", "modified", "size", "extension" },
   },
@@ -576,7 +600,9 @@ local API_ENUMS = {
     },
   },
   power = { reboot_mode = { "normal", "recovery", "bootloader" } },
-  shortcuts = { event = { "power_volume_down", "volume_up_down" } },
+  shortcuts = {
+    event = { "power", "volume_up", "volume_down", "power_volume_down", "volume_up_down" },
+  },
   rotation = { mode = { "off", "auto", "portrait", "landscape" } },
   thermal = { mode = { "saver", "balanced", "performance", "fixed" } },
   wifi = { security = { "open", "owe", "wep", "wpa2", "wpa3" } },
@@ -598,6 +624,8 @@ local API_ENUM_ARGS = {
   ["thermal.set_mode"] = { mode = "mode" },
   ["wifi.connect"] = { security = "security" },
 }
+
+local followed_paths = setmetatable({}, { __mode = "k" })
 
 local function api_function(path, enums, enum_args)
   return function(args)
@@ -637,7 +665,7 @@ local function check_result(where, result)
 end
 
 -- Called by the host for a manifest whose `api` has the public functions named in `paths`.
-function kiri._install_api(paths)
+function kiri._install_api(paths, followed)
   for _, path in ipairs(paths) do
     local namespace, name = string.match(path, "^([%w_]+)%.([%w_]+)$")
     if kiri[namespace] == nil then
@@ -646,13 +674,28 @@ function kiri._install_api(paths)
         kiri[namespace][enum_name] = make_enum(namespace .. "." .. enum_name, values)
       end
     end
-    kiri[namespace][name] = api_function(path, kiri[namespace], API_ENUM_ARGS[path] or {})
+    local call = api_function(path, kiri[namespace], API_ENUM_ARGS[path] or {})
+    kiri[namespace][name] = call
+    if followed[path] then followed_paths[call] = path end
   end
 
   function kiri.value(result, fallback)
     check_result("kiri.value", result)
     if result.ok then return result.value end
     return fallback
+  end
+
+  function kiri.follow(call, args)
+    local path = followed_paths[call]
+    if path == nil then error("kiri.follow takes a function that can be followed", 2) end
+    if not in_spawned() then error("kiri.follow waits, so call it inside kiri.spawn", 2) end
+    local seen = false
+    return function()
+      if seen == nil then return nil end
+      local result = kiri._ask(path, type(args) == "function" and args() or args or {}, seen)
+      seen = result.seen
+      return result
+    end
   end
 
   function kiri.collect(list, args)
@@ -753,6 +796,18 @@ function kiri.write_uri(uri, text)
   return kiri._core_await("write_uri", { uri = uri, text = text })
 end
 
+function kiri.open_uri(uri)
+  return kiri._core_await("open_uri", { uri = uri })
+end
+
+function kiri.read_stream(stream, bytes_max)
+  return kiri._core_await("read_stream", { stream = stream, bytes_max = bytes_max })
+end
+
+function kiri.close_stream(stream)
+  kiri._core("close_stream", { stream = stream })
+end
+
 function kiri.json_encode(value)
   return kiri._core("json_encode", { value = value })
 end
@@ -788,8 +843,14 @@ function kiri._mount()
   if current_ext == nil then
     return { view = ui.error_card { message = "extension did not return a table" }, jobs = {} }
   end
-  local initial = current_ext.init and current_ext.init() or {}
-  current_state = initial
+  languages_known = nil
+  spawned_by_init = {}
+  current_state = current_ext.init and current_ext.init() or {}
+  local starting = spawned_by_init
+  spawned_by_init = nil
+  for _, fn in ipairs(starting) do
+    kiri.spawn(fn)
+  end
   state_dirty = false
   local view = current_ext.view and current_ext.view(current_state) or ui.screen {}
   return {
@@ -802,6 +863,7 @@ function kiri._dispatch(event)
   if current_ext == nil then
     return { view = ui.error_card { message = "extension not mounted" }, jobs = {} }
   end
+  languages_known = nil
   if current_ext.update then
     local next_state = current_ext.update(current_state, event)
     if next_state ~= nil then current_state = next_state end
@@ -815,6 +877,7 @@ function kiri._dispatch(event)
 end
 
 function kiri._resume(payload)
+  languages_known = nil
   local job_id = payload.id
   local co = pending_jobs[job_id]
   pending_jobs[job_id] = nil
@@ -842,6 +905,7 @@ end
 
 function kiri._hook(payload)
   if current_ext == nil then return nil end
+  languages_known = nil
   local hook = current_ext[payload.name]
   if type(hook) ~= "function" then return nil end
   return hook(payload.arg)

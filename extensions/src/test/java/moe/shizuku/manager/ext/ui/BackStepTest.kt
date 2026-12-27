@@ -12,6 +12,7 @@ class BackStepTest {
         sheet: UiSheet? = null,
         fabMenu: UiFabMenu? = null,
         drawer: UiDrawer? = null,
+        viewer: UiImageViewer? = null,
     ): UiScreenNode =
         UiScreenNode(
             topBar = topBar,
@@ -22,6 +23,7 @@ class BackStepTest {
             sheet = sheet,
             fabMenu = fabMenu,
             drawer = drawer,
+            viewer = viewer,
         )
 
     private fun click(id: String): BackStep =
@@ -29,7 +31,11 @@ class BackStepTest {
 
     private fun closed(id: String): BackStep =
         BackStep.Send(
-            LuaValue.map("type" to LuaValue.of("change"), "id" to LuaValue.of(id), "value" to LuaValue.Bool(false))
+            LuaValue.map(
+                "type" to LuaValue.of("change"),
+                "id" to LuaValue.of(id),
+                "value" to LuaValue.Bool(false),
+            )
         )
 
     @Test
@@ -41,11 +47,32 @@ class BackStepTest {
 
     @Test
     fun `what is open closes before the screen steps back`() {
-        assertEquals(closed("fab"), screen(fabMenu = UiFabMenu("fab", "Create", expanded = true)).backStep())
+        assertEquals(
+            closed("fab"),
+            screen(fabMenu = UiFabMenu("fab", "Create", expanded = true)).backStep(),
+        )
         assertEquals(closed("nav"), screen(drawer = UiDrawer("nav", open = true)).backStep())
-        assertEquals(click("done"), screen(selection = UiSelectionTopBar(1, 2, closeId = "done")).backStep())
-        assertEquals(click("info:dismiss"), screen(sheet = UiSheet("info", "Info", UiNode.Empty(""))).backStep())
-        assertEquals(click("sure:dismiss"), screen(dialog = UiDialog.Confirm("sure", "Sure?", "", "OK")).backStep())
+        assertEquals(
+            click("done"),
+            screen(selection = UiSelectionTopBar(1, 2, closeId = "done")).backStep(),
+        )
+        assertEquals(
+            click("info:dismiss"),
+            screen(sheet = UiSheet("info", "Info", UiNode.Empty(""))).backStep(),
+        )
+        assertEquals(
+            click("sure:dismiss"),
+            screen(dialog = UiDialog.Confirm("sure", "Sure?", "", "OK")).backStep(),
+        )
+    }
+
+    @Test
+    fun `a viewer closes before what it covers and after what stands on it`() {
+        val viewer = UiImageViewer("pictures", listOf(UiPicture("a", "a.png")), index = 0)
+        val covering = screen(selection = UiSelectionTopBar(1, 2), viewer = viewer)
+        assertEquals(click("pictures:close"), covering.backStep())
+        val asking = screen(viewer = viewer, dialog = UiDialog.Confirm("sure", "Sure?", "", "OK"))
+        assertEquals(click("sure:dismiss"), asking.backStep())
     }
 
     @Test
@@ -64,6 +91,9 @@ class BackStepTest {
     @Test
     fun `running work is cancelled when it can be and otherwise kept in front`() {
         assertEquals(BackStep.Stay, screen(dialog = UiDialog.Progress("job", "Copying")).backStep())
-        assertEquals(click("job:cancel"), screen(dialog = UiDialog.Progress("job", "Copying", cancellable = true)).backStep())
+        assertEquals(
+            click("job:cancel"),
+            screen(dialog = UiDialog.Progress("job", "Copying", cancellable = true)).backStep(),
+        )
     }
 }

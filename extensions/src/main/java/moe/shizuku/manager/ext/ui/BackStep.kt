@@ -14,8 +14,8 @@ sealed interface BackStep {
 }
 
 /**
- * The one place that decides about Back for every extension: what lies in front closes first, then the screen's own
- * `back_id`, and only a screen with neither is left.
+ * The one place that decides about Back for every extension: what lies in front closes first, then
+ * the screen's own `back_id`, and only a screen with neither is left.
  */
 fun UiScreenNode.backStep(): BackStep {
     val drawer = drawer?.takeIf { it.open }
@@ -24,6 +24,7 @@ fun UiScreenNode.backStep(): BackStep {
     return when {
         dialog != null -> dialog.backStep()
         sheet != null -> click("${sheet.id}:dismiss")
+        viewer != null -> click("${viewer.id}:close")
         drawer != null -> close(drawer.id)
         fabMenu != null -> close(fabMenu.id)
         selectionTopBar != null -> click(selectionTopBar.closeId)
@@ -47,4 +48,10 @@ private fun click(id: String): BackStep =
     BackStep.Send(LuaValue.map("type" to LuaValue.of("click"), "id" to LuaValue.of(id)))
 
 private fun close(id: String): BackStep =
-    BackStep.Send(LuaValue.map("type" to LuaValue.of("change"), "id" to LuaValue.of(id), "value" to LuaValue.Bool(false)))
+    BackStep.Send(
+        LuaValue.map(
+            "type" to LuaValue.of("change"),
+            "id" to LuaValue.of(id),
+            "value" to LuaValue.Bool(false),
+        )
+    )

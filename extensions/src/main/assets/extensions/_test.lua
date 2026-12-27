@@ -99,6 +99,13 @@ function M.fail(code, message)
   return setmetatable({ code = code, message = message or code }, Failure)
 end
 
+local More = {}
+
+-- What a host handler answers to `kiri.follow` when `value` is not the last.
+function M.more(value)
+  return setmetatable({ value = value }, More)
+end
+
 -- What a host handler answers for a public function that answers in pages, when all of it fits in one.
 function M.page(items)
   return { items = items, offset = 0, total = #items }
@@ -118,6 +125,7 @@ local function answer_api(handler, path, args)
   if getmetatable(value) == Failure then
     return { ok = false, error = { code = value.code, message = value.message } }
   end
+  if getmetatable(value) == More then return { ok = true, value = value.value, seen = 0 } end
   return { ok = true, value = value }
 end
 
@@ -196,7 +204,7 @@ function M.with_host(handler, fn)
     return answer_api(handler, path, args)
   end
   kiri.spawn = function(work)
-    queue[#queue + 1] = work
+    queue[#queue + 1] = coroutine.wrap(work)
   end
   kiri.commit = function(s)
     state = s

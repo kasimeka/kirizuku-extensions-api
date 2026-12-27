@@ -164,7 +164,7 @@ class ExtensionPermissionsTest {
                       id = "permtest",
                       name = "Perm Test",
                       version = "1.0.0",
-                      api = 4,
+                      api = 5,
                       capabilities = { "display" },
                     }
                     """
@@ -297,7 +297,7 @@ class ExtensionPermissionsTest {
         }
         val manifest =
             (ManifestLoader.load(
-                    """return { id = "atonce", name = "At once", version = "1.0.0", api = 4, capabilities = { "display" } }"""
+                    """return { id = "atonce", name = "At once", version = "1.0.0", api = 5, capabilities = { "display" } }"""
                 ) as ManifestResult.Ok)
                 .manifest
         val entry =
@@ -366,7 +366,7 @@ class ExtensionPermissionsTest {
                       id = "boot_mod",
                       name = "Boot Mod",
                       version = "1.0.0",
-                      api = 4,
+                      api = 5,
                       has_ui = false,
                       capabilities = { "display" },
                       hooks = { on_server_start = true },
