@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel as cancelScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -41,6 +42,7 @@ import moe.shizuku.manager.ext.ui.AppListEvent
 import moe.shizuku.manager.ext.ui.BackStep
 import moe.shizuku.manager.ext.ui.UiNodeParser
 import moe.shizuku.manager.ext.ui.UiScreenNode
+import moe.shizuku.manager.ext.ui.WindowCause
 import moe.shizuku.manager.ext.ui.WindowRequest
 import moe.shizuku.manager.ext.ui.backStep
 import moe.shizuku.manager.ext.vm.LuaError
@@ -75,7 +77,14 @@ data class UiPermissionRequest(
     val extensionName: String,
     val capability: Capability,
     val method: String,
+    /** Tells one request from the next, since the same can be asked again. */
+    val number: Int,
 )
+
+/** A question on the screen, and the call that waits for its answer. */
+private class Asked<Q, A>(val question: Q) {
+    val answer = CompletableDeferred<A>()
+}
 
 sealed interface UiNavRequest {
     data class OpenAppDetail(val packageName: String, val userId: Int) : UiNavRequest
@@ -123,11 +132,14 @@ class ExtensionSession(
 
     private val _pickerRequest = MutableStateFlow<UiPickerRequest?>(null)
     val pickerRequest: StateFlow<UiPickerRequest?> = _pickerRequest.asStateFlow()
-    private var pendingPicker: CompletableDeferred<List<String>>? = null
+    private var pickerAsked: Asked<UiPickerRequest, List<String>>? = null
+    /** Held until the picker is closed, also when the task that opened it is gone. */
+    private val pickerTurn = Mutex()
 
     private val _permissionRequest = MutableStateFlow<UiPermissionRequest?>(null)
     val permissionRequest: StateFlow<UiPermissionRequest?> = _permissionRequest.asStateFlow()
-    private var pendingPermission: CompletableDeferred<ExtensionGrant>? = null
+    private var permissionAsked: Asked<UiPermissionRequest, ExtensionGrant>? = null
+    private var permissionsAsked = 0
     /** The screen shows one prompt; calls made at once wait for their turn. */
     private val promptTurn = Mutex()
 
@@ -146,6 +158,7 @@ class ExtensionSession(
      */
     private val work = Allowance.ofWork()
     private val calls = Allowance(unitsMax = CALLS_MAX, unitsPerSecond = CALLS_PER_SECOND)
+    private val hostDispatcher = Dispatchers.IO.limitedParallelism(HOST_CALLS_AT_ONCE_MAX)
     private var redraw: Job? = null
     private var wasSlowed = false
 
@@ -159,16 +172,30 @@ class ExtensionSession(
     }
 
     fun completePicker(uris: List<String>) {
-        _pickerRequest.value = null
-        val deferred = synchronized(this) { pendingPicker.also { pendingPicker = null } }
-        deferred?.complete(uris)
+        val asked =
+            synchronized(this) {
+                _pickerRequest.value = null
+                pickerAsked.also { pickerAsked = null }
+            }
+        val _ = asked?.answer?.complete(uris)
     }
 
-    fun completePermission(grant: ExtensionGrant) {
-        _permissionRequest.value = null
-        val deferred = synchronized(this) { pendingPermission.also { pendingPermission = null } }
-        deferred?.complete(grant)
+    /** Of a [request] that nobody waits for any more, the answer counts for nothing. */
+    fun completePermission(request: UiPermissionRequest, grant: ExtensionGrant) {
+        val _ = takePermission(request)?.answer?.complete(grant)
     }
+
+    private fun takePermission(
+        request: UiPermissionRequest
+    ): Asked<UiPermissionRequest, ExtensionGrant>? =
+        synchronized(this) {
+            permissionAsked
+                ?.takeIf { it.question == request }
+                ?.also {
+                    permissionAsked = null
+                    _permissionRequest.value = null
+                }
+        }
 
     fun start() {
         scope.launch {
@@ -197,17 +224,40 @@ class ExtensionSession(
         }
     }
 
-    fun dispatch(event: LuaValue) {
+    fun dispatch(event: LuaValue) = dispatch(UiEvent(event, Cause.TOUCH))
+
+    private fun dispatch(event: UiEvent) {
         if (closed) return
-        val isSentFor = synchronized(events) { events.add(event) }
-        if (!isSentFor) scope.launch { deliver() }
+        when (synchronized(events) { events.add(event) }) {
+            EventQueue.Added.SENDS -> {
+                val _ = scope.launch { deliver() }
+            }
+            EventQueue.Added.WAITS -> Unit
+            EventQueue.Added.REFUSED ->
+                logger.log(
+                    ExtensionLogEvent.SLOWED,
+                    manifest.id.value,
+                    ExtensionLogContext(detail = "more than ${EventQueue.SIZE_MAX} touches wait"),
+                )
+        }
     }
 
-    private fun deliver() {
+    /**
+     * What the user did is answered at once. What only the screen's own layout asked for is work
+     * like that of a task, or a list whose rows ask for others would keep the phone busy.
+     */
+    private suspend fun deliver() {
+        if (!synchronized(events) { events.hasTouch }) rest(work, "kiri.ui.rows")
         val instance = vm ?: return
         val taken = synchronized(events) { events.takeAll() }
         if (taken.isEmpty()) return
-        handleStepResult(instance.call("kiri._dispatch", LuaValue.Array(taken), handleHostCall))
+        val values = LuaValue.Array(taken.map { it.value })
+        val step = { handleStepResult(instance.call("kiri._dispatch", values, handleHostCall)) }
+        if (taken.any { it.cause == Cause.TOUCH }) {
+            val _ = step()
+        } else {
+            drawing(step)
+        }
     }
 
     /** One Back press, decided in turn after the events before it, so on the screen they led to. */
@@ -220,7 +270,7 @@ class ExtensionSession(
             val step = (_state.value as? UiScreenState.Ready)?.screen?.backStep() ?: BackStep.Leave
             when (step) {
                 is BackStep.Send -> {
-                    val _ = synchronized(events) { events.add(step.event) }
+                    val _ = synchronized(events) { events.add(UiEvent(step.event, Cause.TOUCH)) }
                     deliver()
                 }
                 BackStep.Stay -> Unit
@@ -239,14 +289,19 @@ class ExtensionSession(
         )
     }
 
-    fun dispatchWindow(id: String, request: WindowRequest) {
-        dispatch(
+    fun dispatchWindow(id: String, request: WindowRequest, cause: WindowCause) {
+        val event =
             LuaValue.map(
                 "type" to LuaValue.of("window"),
                 "id" to LuaValue.of(id),
                 "offset" to LuaValue.of(request.offset),
                 "limit" to LuaValue.of(request.limit),
             )
+        dispatch(
+            when (cause) {
+                WindowCause.SCROLL -> UiEvent(event, Cause.TOUCH)
+                WindowCause.LAYOUT -> UiEvent(event, Cause.LAYOUT)
+            }
         )
     }
 
@@ -269,14 +324,16 @@ class ExtensionSession(
             isScreen = true,
         )
 
-    private fun handleStepResult(result: LuaResult<LuaValue>) {
+    /** Returns how many parts the screen that it put up has. */
+    private fun handleStepResult(result: LuaResult<LuaValue>): Int {
+        val drawn = UiNodeParser.Counter()
         when (result) {
             is LuaResult.Err -> fail(result.error)
             is LuaResult.Ok -> {
                 val map = result.value.asMapOrNull().orEmpty()
                 val viewValue = map["view"]
                 if (viewValue != null && viewValue !is LuaValue.Nil) {
-                    _state.value = UiScreenState.Ready(UiNodeParser.parseScreen(viewValue))
+                    _state.value = UiScreenState.Ready(UiNodeParser.parseScreen(viewValue, drawn))
                 }
                 map["cancelled"].asArrayOrNull().orEmpty().forEach { id ->
                     id.asIntOrNull()?.let(jobs::remove)?.cancel()
@@ -285,6 +342,7 @@ class ExtensionSession(
                 if (map["dirty"].asBoolOrNull() == true) drawSoon()
             }
         }
+        return drawn.count
     }
 
     /**
@@ -297,23 +355,31 @@ class ExtensionSession(
             rest(work, "kiri.commit")
             val instance = vm ?: return@launch
             redraw = null
-            timed(work) { handleStepResult(instance.call("kiri._draw", hostCall = handleHostCall)) }
-            work.take(now(), DRAWING_S)
+            drawing { handleStepResult(instance.call("kiri._draw", hostCall = handleHostCall)) }
         }
     }
 
+    private inline fun drawing(step: () -> Int) {
+        var parts = 0
+        timed(work) { parts = step() }
+        work.take(now(), DRAWING_S + parts * DRAWING_PART_S)
+    }
+
+    /** Several can wait here, and the first to go on may leave nothing for the others. */
     private suspend fun rest(allowance: Allowance, busyWith: String) {
-        val wait = allowance.wait(now())
-        if (wait == Duration.ZERO) return
-        if (!wasSlowed) {
-            wasSlowed = true
-            logger.log(
-                ExtensionLogEvent.SLOWED,
-                manifest.id.value,
-                ExtensionLogContext(detail = busyWith),
-            )
+        while (true) {
+            val wait = allowance.wait(now())
+            if (wait == Duration.ZERO) return
+            if (!wasSlowed) {
+                wasSlowed = true
+                logger.log(
+                    ExtensionLogEvent.SLOWED,
+                    manifest.id.value,
+                    ExtensionLogContext(detail = busyWith),
+                )
+            }
+            delay(wait)
         }
-        delay(wait)
     }
 
     private inline fun timed(allowance: Allowance, block: () -> Unit) {
@@ -332,20 +398,18 @@ class ExtensionSession(
         val method = jobMap["method"].asStrOrNull() ?: return
         val args = jobMap["args"] ?: LuaValue.Nil
         jobs[jobId] = scope.launch {
+            rest(calls, "kiri.$method")
+            calls.take(now(), 1.0)
             val outcome =
                 if (slice == CoreFunctions.SLICE && isPickerMethod(method)) {
                     runCatching { awaitPicker(method, args) }
                 } else if (slice == CoreFunctions.SLICE && isNavMethod(method)) {
                     runCatching { dispatchNav(method, args) }
                 } else if (slice == ApiContract.SLICE) {
-                    runCatching {
-                        rest(calls, "kiri.$method")
-                        calls.take(now(), 1.0)
-                        callApi(method, args, jobMap["follow"])
-                    }
+                    runCatching { callApi(method, args, jobMap["follow"]) }
                 } else {
                     runCatching {
-                        withContext(Dispatchers.IO) {
+                        withContext(hostDispatcher) {
                             capabilities.invokeCore(callContext, method, args)
                         }
                     }
@@ -382,7 +446,8 @@ class ExtensionSession(
                     },
                 )
             timed(work) {
-                handleStepResult(instance.call("kiri._resume", resumePayload, handleHostCall))
+                val _ =
+                    handleStepResult(instance.call("kiri._resume", resumePayload, handleHostCall))
             }
         }
     }
@@ -390,7 +455,7 @@ class ExtensionSession(
     private suspend fun callApi(path: String, args: LuaValue, follow: LuaValue?): LuaValue {
         val asked =
             try {
-                withContext(Dispatchers.IO) { capabilities.prompts(callContext, path, args) }
+                withContext(hostDispatcher) { capabilities.prompts(callContext, path, args) }
             } catch (e: ApiException) {
                 return ApiResult.error(e)
             }
@@ -400,7 +465,7 @@ class ExtensionSession(
         }
         val followed = if (follow == null) null else capabilities.followed(callContext, path, args)
         return if (followed == null) {
-            withContext(Dispatchers.IO) { capabilities.invokeApi(callContext, path, args) }
+            withContext(hostDispatcher) { capabilities.invokeApi(callContext, path, args) }
         } else {
             answerAfter(follow.asIntOrNull(), followed, path, args)
         }
@@ -451,7 +516,7 @@ class ExtensionSession(
                 is Followed.Changing -> followed.changes.count.value to followed.isOver()
                 is Followed.Reading -> 0 to false
             }
-        val answer = withContext(Dispatchers.IO) { capabilities.invokeApi(callContext, path, args) }
+        val answer = withContext(hostDispatcher) { capabilities.invokeApi(callContext, path, args) }
         answeredNs[path] = System.nanoTime()
         val fields = answer.asMapOrNull().orEmpty()
         return if (isOver) answer else LuaValue.MapVal(fields + ("seen" to LuaValue.of(now)))
@@ -529,21 +594,7 @@ class ExtensionSession(
                     UiPickerRequest.CreateDocument(mime, name)
                 }
             }
-        val uris =
-            if (pickerHandler != null) {
-                pickerHandler.invoke(req)
-            } else {
-                val deferred = CompletableDeferred<List<String>>()
-                val previous =
-                    synchronized(this) {
-                        val old = pendingPicker
-                        pendingPicker = deferred
-                        old
-                    }
-                previous?.cancel()
-                _pickerRequest.value = req
-                deferred.await()
-            }
+        val uris = pickerHandler?.invoke(req) ?: pick(req)
         callContext.pickedUris.add(uris)
         return when (req) {
             is UiPickerRequest.OpenMultipleDocuments -> LuaValue.Array(uris.map(LuaValue::Str))
@@ -553,6 +604,28 @@ class ExtensionSession(
         }
     }
 
+    /**
+     * One picker at a time. It is another app's screen, which stays open when the task that asked
+     * for it is cancelled, and what the user picks there must not go to the next one.
+     */
+    private suspend fun pick(request: UiPickerRequest): List<String> {
+        pickerTurn.lock()
+        return scope
+            .async {
+                try {
+                    val asked = Asked<UiPickerRequest, List<String>>(request)
+                    synchronized(this@ExtensionSession) {
+                        pickerAsked = asked
+                        _pickerRequest.value = request
+                    }
+                    asked.answer.await()
+                } finally {
+                    pickerTurn.unlock()
+                }
+            }
+            .await()
+    }
+
     /** Asks the user, unless a call before this one got a lasting grant; false when they refuse. */
     private suspend fun requestGrant(required: Capability, method: String): Boolean =
         promptTurn.withLock {
@@ -560,7 +633,9 @@ class ExtensionSession(
         }
 
     private suspend fun prompt(required: Capability, method: String): Boolean {
-        val req = UiPermissionRequest(manifest.id, manifest.name, required, method)
+        permissionsAsked += 1
+        val req =
+            UiPermissionRequest(manifest.id, manifest.name, required, method, permissionsAsked)
         logger.log(
             ExtensionLogEvent.PERMISSION_PROMPTED,
             manifest.id.value,
@@ -570,10 +645,16 @@ class ExtensionSession(
             if (permissionHandler != null) {
                 permissionHandler.invoke(req)
             } else {
-                val deferred = CompletableDeferred<ExtensionGrant>()
-                synchronized(this) { pendingPermission = deferred }
-                _permissionRequest.value = req
-                deferred.await()
+                val asked = Asked<UiPermissionRequest, ExtensionGrant>(req)
+                synchronized(this) {
+                    permissionAsked = asked
+                    _permissionRequest.value = req
+                }
+                try {
+                    asked.answer.await()
+                } finally {
+                    val _ = takePermission(req)
+                }
             }
         permissions?.record(manifest.id, required, grant)
         if (grant == ExtensionGrant.Denied) {
@@ -600,13 +681,13 @@ class ExtensionSession(
         if (closed) return
         closed = true
         synchronized(this) {
-            pendingPicker?.cancel()
-            pendingPicker = null
-            pendingPermission?.cancel()
-            pendingPermission = null
+            pickerAsked?.answer?.cancel()
+            pickerAsked = null
+            permissionAsked?.answer?.cancel()
+            permissionAsked = null
+            _pickerRequest.value = null
+            _permissionRequest.value = null
         }
-        _pickerRequest.value = null
-        _permissionRequest.value = null
         _navRequest.value = null
         scope.cancelScope()
         callContext.streams.close()
@@ -627,6 +708,9 @@ class ExtensionSession(
          * well.
          */
         const val DRAWING_S = 0.02
+        const val DRAWING_PART_S = 0.000_05
+        /** So that one extension cannot take the threads that the whole app shares. */
+        const val HOST_CALLS_AT_ONCE_MAX = 8
         const val CALLS_MAX = 256.0
         const val CALLS_PER_SECOND = 20.0
     }

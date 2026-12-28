@@ -16,6 +16,7 @@ object UiNodeParser {
     private const val DEPTH_MAX = 24
     private const val SPARKLINE_POINTS_MAX = 512
     private const val GRID_CHILDREN_MAX = 32
+    private const val CHILDREN_MAX = 256
     private const val STRIP_SWATCHES_MAX = 12
     private const val LOG_LINES_MAX = 3_000
     private const val BREADCRUMBS_MAX = 64
@@ -38,7 +39,7 @@ object UiNodeParser {
     private val SWATCH_INSETS_DP = 0..32
     private val RADII_DP = 0..24
 
-    fun parseScreen(root: LuaValue): UiScreenNode {
+    fun parseScreen(root: LuaValue, counter: Counter = Counter()): UiScreenNode {
         val map =
             root.asMapOrNull()
                 ?: return UiScreenNode(
@@ -51,7 +52,6 @@ object UiNodeParser {
                     null,
                     null,
                 )
-        val counter = Counter()
         return UiScreenNode(
             topBar = map["top_bar"]?.let { parseTopBar(it) },
             selectionTopBar = map["selection_top_bar"]?.let { parseSelectionTopBar(it) },
@@ -313,8 +313,12 @@ object UiNodeParser {
         )
     }
 
-    private fun parseChildren(raw: LuaValue?, counter: Counter, depth: Int): List<UiNode> =
-        raw.asArrayOrNull().orEmpty().mapNotNull { parseNode(it, counter, depth + 1) }
+    private fun parseChildren(raw: LuaValue?, counter: Counter, depth: Int): List<UiNode> {
+        val children = raw.asArrayOrNull().orEmpty()
+        val shown = children.take(CHILDREN_MAX).map { parseNode(it, counter, depth + 1) }
+        return if (children.size <= CHILDREN_MAX) shown
+        else shown + UiNode.Note("more than $CHILDREN_MAX children; use ui.rows", error = true)
+    }
 
     private fun parsePagedList(m: Map<String, LuaValue>, counter: Counter, depth: Int): UiNode {
         val id = m["id"].asStrOrNull() ?: return UiNode.Note("paged_list needs an id", error = true)

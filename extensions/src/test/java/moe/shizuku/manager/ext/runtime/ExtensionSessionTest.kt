@@ -3,22 +3,30 @@ package moe.shizuku.manager.ext.runtime
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import moe.shizuku.manager.ext.FakeSharedPreferences
 import moe.shizuku.manager.ext.api.apiNamespace
 import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.cap.CapabilityRegistry
 import moe.shizuku.manager.ext.cap.CoreFunctions
+import moe.shizuku.manager.ext.cap.ExtensionGrant
+import moe.shizuku.manager.ext.cap.ExtensionPermissions
 import moe.shizuku.manager.ext.manifest.ExtensionHooks
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ExtensionManifest
 import moe.shizuku.manager.ext.ui.UiNode
+import moe.shizuku.manager.ext.ui.WindowCause
 import moe.shizuku.manager.ext.ui.WindowRequest
 import moe.shizuku.manager.ext.vm.LuaValue
 import moe.shizuku.manager.ext.vm.asIntOrNull
@@ -514,12 +522,222 @@ class ExtensionSessionTest {
             """
         runSession(
             entry,
-            steps = { it.dispatchWindow("all", WindowRequest(offset = 500, limit = 80)) },
+            steps = {
+                it.dispatchWindow(
+                    "all",
+                    WindowRequest(offset = 500, limit = 80),
+                    WindowCause.SCROLL,
+                )
+            },
         ) { state, _ ->
             val list = (state as? UiScreenState.Ready)?.screen?.body as? UiNode.PagedList
             title(state) == "made 80" &&
                 list?.window?.total == 100_001 &&
                 (list.items.first() as UiNode.TextBlock).text == "row 500"
         }
+    }
+
+    /** How often [entry] was drawn or asked the host within a second, with nobody touching it. */
+    private fun timesInASecond(
+        entry: String,
+        steps: (ExtensionSession, UiScreenState) -> Unit,
+    ): Int {
+        val times = AtomicInteger()
+        val registry =
+            CapabilityRegistry({ _, method, _ ->
+                if (method == "count") times.incrementAndGet()
+                LuaValue.Nil
+            })
+        ExtensionSession(manifest(), prelude(), entry.trimIndent(), { null }, registry).use {
+            session ->
+            session.start()
+            runBlocking {
+                val _ = withTimeoutOrNull(1_000) { session.state.collect { steps(session, it) } }
+            }
+        }
+        return times.get()
+    }
+
+    @Test
+    fun `tasks that wait for their share do not all go on at once`() {
+        val slowed = CountDownLatch(1)
+        val turns = AtomicInteger()
+        val entry =
+            """
+            return {
+              init = function()
+                for _ = 1, 60 do
+                  kiri.spawn(function()
+                    while true do
+                      kiri.read_uri(1)
+                      local spent = 0
+                      for i = 1, 300000 do spent = spent + i end
+                    end
+                  end)
+                end
+                return {}
+              end,
+              view = function() return kiri.ui.screen({}) end,
+            }
+            """
+        ExtensionSession(
+                manifest(),
+                prelude(),
+                entry.trimIndent(),
+                { null },
+                CapabilityRegistry({ _, _, _ ->
+                    turns.incrementAndGet()
+                    LuaValue.Nil
+                }),
+                logger = { event, _, _ ->
+                    if (event == ExtensionLogEvent.SLOWED) slowed.countDown()
+                },
+            )
+            .use { session ->
+                session.start()
+                assertTrue("not slowed", slowed.await(20, TimeUnit.SECONDS))
+                val before = turns.get()
+                Thread.sleep(1_000)
+                val after = turns.get() - before
+                assertTrue("$after turns in a second", after in 0..40)
+            }
+    }
+
+    @Test
+    fun `a list that keeps asking for other rows is slowed down, unless the user scrolls it`() {
+        val entry =
+            """
+            local draws = 0
+            return {
+              init = function() return {} end,
+              view = function()
+                draws = draws + 1
+                kiri._core("count")
+                return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = "draw " .. draws }), body = kiri.ui.rows({ id = "all", count = 100000, row = function(index)
+                  return kiri.ui.text({ text = "row " .. index })
+                end }) })
+              end,
+            }
+            """
+        fun drawn(cause: WindowCause): Int {
+            var offset = 0
+            return timesInASecond(entry) { session, _ ->
+                offset = 256 - offset
+                session.dispatchWindow("all", WindowRequest(offset, 256), cause)
+            }
+        }
+        val (byItself, scrolled) = drawn(WindowCause.LAYOUT) to drawn(WindowCause.SCROLL)
+        assertTrue("$byItself by itself", byItself in 2..60)
+        assertTrue("$scrolled scrolled, $byItself by itself", scrolled > byItself * 2)
+    }
+
+    @Test
+    fun `the answer to a prompt whose task is gone goes to nobody`() {
+        val entry =
+            """
+            local function ask(which)
+              kiri.latest("ask", function()
+                kiri.display.set_size({})
+                kiri.commit({ got = which })
+              end)
+            end
+            return {
+              init = function() ask("first") return { got = "nothing" } end,
+              update = function(state) ask("second") return state end,
+              view = function(state) return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = state.got }) }) end,
+            }
+            """
+        ExtensionSession(
+                manifest(setOf(Capability.DISPLAY)),
+                prelude(),
+                entry.trimIndent(),
+                { null },
+                CapabilityRegistry(
+                    noCore,
+                    listOf(apiNamespace("display") { on("set_size") { LuaValue.Nil } }),
+                ),
+                permissions = ExtensionPermissions(FakeSharedPreferences()) { 1_000L },
+            )
+            .use { session ->
+                session.start()
+                runBlocking {
+                    withTimeout(5_000) {
+                        val first = session.permissionRequest.filterNotNull().first()
+                        session.dispatchClick("again")
+                        val second = session.permissionRequest.filterNotNull().first { it != first }
+                        session.completePermission(first, ExtensionGrant.Permanent)
+                        assertEquals(second, session.permissionRequest.value)
+                        session.completePermission(second, ExtensionGrant.Once)
+                        val _ = session.state.first { title(it) == "second" }
+                    }
+                }
+            }
+    }
+
+    @Test
+    fun `what is picked for a task that is gone does not go to the next one`() {
+        val entry =
+            """
+            local function pick(which)
+              kiri.latest("pick", function()
+                local uri = kiri.pick_open_document({ which })
+                kiri.commit({ got = which .. " " .. tostring(uri) })
+              end)
+            end
+            return {
+              init = function() pick("a/a") return { got = "nothing" } end,
+              update = function(state) pick("b/b") return state end,
+              view = function(state) return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = state.got }) }) end,
+            }
+            """
+        ExtensionSession(
+                manifest(),
+                prelude(),
+                entry.trimIndent(),
+                { null },
+                CapabilityRegistry(noCore),
+            )
+            .use { session ->
+                session.start()
+                runBlocking {
+                    withTimeout(5_000) {
+                        val first = session.pickerRequest.filterNotNull().first()
+                        session.dispatchClick("again")
+                        delay(100)
+                        assertEquals(first, session.pickerRequest.value)
+                        session.completePicker(listOf("content://first"))
+                        val _ = session.pickerRequest.filterNotNull().first { it != first }
+                        session.completePicker(listOf("content://second"))
+                        val _ = session.state.first { title(it) == "b/b content://second" }
+                    }
+                }
+            }
+    }
+
+    @Test
+    fun `tasks do not take more threads than one extension may have`() {
+        val atOnce = AtomicInteger()
+        val atOnceMax = AtomicInteger()
+        val done = CountDownLatch(60)
+        val registry =
+            CapabilityRegistry({ _, _, _ ->
+                atOnceMax.accumulateAndGet(atOnce.incrementAndGet(), ::maxOf)
+                Thread.sleep(5)
+                val _ = atOnce.decrementAndGet()
+                done.countDown()
+                LuaValue.Nil
+            })
+        val entry =
+            """
+            return {
+              init = function()
+                for _ = 1, 60 do kiri.spawn(function() kiri.read_uri(1) end) end
+                return {}
+              end,
+              view = function() return kiri.ui.screen({}) end,
+            }
+            """
+        runSession(entry, registry, steps = { done.await(5, TimeUnit.SECONDS) }) { _, _ -> true }
+        assertTrue("${atOnceMax.get()} at once", atOnceMax.get() in 2..8)
     }
 }

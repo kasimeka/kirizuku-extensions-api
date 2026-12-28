@@ -26,6 +26,12 @@
 #include "lualib.h"
 
 
+/* kiri: a pattern can take a time that is exponential in its length. In kiri_lua_shim.c. */
+extern void kiri_charge (lua_State *L, unsigned int units);
+/* kiri: the work of a loop in C, which the count of instructions does not see. In kiri_lua_shim.c. */
+extern void kiri_charge_items (lua_State *L, lua_Integer items);
+
+
 /*
 ** maximum number of captures that a pattern can do during
 ** pattern-matching. This limit is arbitrary, but must fit in
@@ -152,7 +158,7 @@ static int str_rep (lua_State *L) {
   const char *s = luaL_checklstring(L, 1, &l);
   lua_Integer n = luaL_checkinteger(L, 2);
   const char *sep = luaL_optlstring(L, 3, "", &lsep);
-  if (n <= 0)
+  if (n <= 0 || l + lsep == 0)
     lua_pushliteral(L, "");
   else if (l_unlikely(l + lsep < l || l + lsep > MAXSIZE / n))
     return luaL_error(L, "resulting string too large");
@@ -160,6 +166,7 @@ static int str_rep (lua_State *L) {
     size_t totallen = (size_t)n * l + (size_t)(n - 1) * lsep;
     luaL_Buffer b;
     char *p = luaL_buffinitsize(L, &b, totallen);
+    kiri_charge_items(L, n / 16);
     while (n-- > 1) {  /* first n-1 copies (followed by separator) */
       memcpy(p, s, l * sizeof(char)); p += l;
       if (lsep > 0) {  /* empty 'memcpy' is not that cheap */
@@ -186,6 +193,7 @@ static int str_byte (lua_State *L) {
     return luaL_error(L, "string slice too long");
   n = (int)(pose -  posi) + 1;
   luaL_checkstack(L, n, "string slice too long");
+  kiri_charge_items(L, n);
   for (i=0; i<n; i++)
     lua_pushinteger(L, uchar(s[posi+i-1]));
   return n;
@@ -370,8 +378,6 @@ typedef struct MatchState {
 } MatchState;
 
 
-/* kiri: a pattern can take a time that is exponential in its length. In kiri_lua_shim.c. */
-extern void kiri_charge (lua_State *L, unsigned int units);
 
 #define KIRI_STEPS_CHARGED	1024u
 #define kiri_step(ms) \
@@ -690,6 +696,7 @@ static const char *lmemfind (lua_State *L, const char *s1, size_t l1,
   else if (l2 > l1) return NULL;  /* avoids a negative 'l1' */
   else {
     const char *init;  /* to search for a '*s2' inside 's1' */
+    size_t units = 0;
     l2--;  /* 1st char will be checked by 'memchr' */
     l1 = l1-l2;  /* 's2' cannot be found after that */
     while (l1 > 0 && (init = (const char *)memchr(s1, *s2, l1)) != NULL) {
@@ -697,11 +704,17 @@ static const char *lmemfind (lua_State *L, const char *s1, size_t l1,
       if (memcmp(init, s2+1, l2) == 0)
         return init-1;
       else {
-        if (l2 >= 64) kiri_charge(L, (unsigned int)(l2 / 64));  /* correct 'l1' and 's1' to try again */
+        units += 1 + l2 / 64;
+        if (units >= KIRI_STEPS_CHARGED) {
+          kiri_charge(L, (unsigned int)units);
+          units = 0;
+        }
+        /* correct 'l1' and 's1' to try again */
         l1 -= init-s1;
         s1 = init;
       }
     }
+    kiri_charge_items(L, (lua_Integer)units);
     return NULL;  /* not found */
   }
 }

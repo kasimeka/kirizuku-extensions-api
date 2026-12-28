@@ -253,7 +253,7 @@ class ExtensionPermissionsTest {
                                 session.permissionRequest.first { it != null || executed.size == 2 }
                             if (request == null) break
                             askedCount += 1
-                            session.completePermission(grant)
+                            session.completePermission(request, grant)
                             yield()
                         }
                     }

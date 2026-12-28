@@ -11,7 +11,8 @@ class LuaVmTest {
         LuaVm(VmLimits.HEADLESS).use { vm ->
             val loaded = vm.loadChunk("math.lua", "function sum(a) return a.x + a.y end")
             assertTrue("expected Ok, got $loaded", loaded is LuaResult.Ok)
-            val result = vm.call("sum", LuaValue.map("x" to LuaValue.of(12), "y" to LuaValue.of(30)))
+            val result =
+                vm.call("sum", LuaValue.map("x" to LuaValue.of(12), "y" to LuaValue.of(30)))
             assertEquals(LuaResult.Ok(LuaValue.of(42)), result)
         }
     }
@@ -20,7 +21,10 @@ class LuaVmTest {
     fun `rejects binary lua bytecode`() {
         LuaVm(VmLimits.MANIFEST).use { vm ->
             val loaded = vm.loadChunk("evil.lua", "\u001bLuaT\u0000")
-            assertTrue("expected BytecodeForbidden, got $loaded", loaded is LuaResult.Err && loaded.error is LuaError.BytecodeForbidden)
+            assertTrue(
+                "expected BytecodeForbidden, got $loaded",
+                loaded is LuaResult.Err && loaded.error is LuaError.BytecodeForbidden,
+            )
         }
     }
 
@@ -34,7 +38,10 @@ class LuaVmTest {
                 )
             assertTrue(loaded is LuaResult.Ok)
             val result = vm.call("blow")
-            assertTrue("expected MemoryLimit, got $result", result is LuaResult.Err && result.error is LuaError.MemoryLimit)
+            assertTrue(
+                "expected MemoryLimit, got $result",
+                result is LuaResult.Err && result.error is LuaError.MemoryLimit,
+            )
         }
     }
 
@@ -44,13 +51,19 @@ class LuaVmTest {
             val loaded = vm.loadChunk("spin.lua", "function spin() while true do end end")
             assertTrue(loaded is LuaResult.Ok)
             val result = vm.call("spin")
-            assertTrue("expected BudgetExceeded, got $result", result is LuaResult.Err && result.error is LuaError.BudgetExceeded)
+            assertTrue(
+                "expected BudgetExceeded, got $result",
+                result is LuaResult.Err && result.error is LuaError.BudgetExceeded,
+            )
         }
     }
 
     private fun isStopped(source: String, limits: VmLimits = VmLimits.SCREEN_UI) {
         LuaVm(limits).use { vm ->
-            assertEquals(LuaResult.Ok(Unit), vm.loadChunk("work.lua", "function work()\n$source\nend"))
+            assertEquals(
+                LuaResult.Ok(Unit),
+                vm.loadChunk("work.lua", "function work()\n$source\nend"),
+            )
             val result = vm.call("work")
             assertTrue(
                 "expected BudgetExceeded, got $result",
@@ -62,15 +75,21 @@ class LuaVmTest {
     @Test(timeout = STOPPED_MS_MAX)
     fun `work that catches the end of its budget is stopped all the same`() {
         isStopped("while true do pcall(function() while true do end end) end")
-        isStopped("while true do coroutine.resume(coroutine.create(function() while true do end end)) end")
-        isStopped("coroutine.wrap(function() while true do pcall(function() while true do end end) end end)()")
+        isStopped(
+            "while true do coroutine.resume(coroutine.create(function() while true do end end)) end"
+        )
+        isStopped(
+            "coroutine.wrap(function() while true do pcall(function() while true do end end) end end)()"
+        )
     }
 
     @Test(timeout = STOPPED_MS_MAX)
     fun `a pattern that would match for hours is stopped`() {
         isStopped("return string.find(string.rep('a', 200), string.rep('.-', 20) .. 'b')")
         isStopped("return string.find(string.rep('(', 200000), '%b()')")
-        isStopped("local a = string.rep('a', 1000000); return string.find(a, a:sub(1, 500000) .. 'b', 1, true)")
+        isStopped(
+            "local a = string.rep('a', 1000000); return string.find(a, a:sub(1, 500000) .. 'b', 1, true)"
+        )
     }
 
     @Test(timeout = STOPPED_MS_MAX)
@@ -78,10 +97,83 @@ class LuaVmTest {
         isStopped("for _ = 1, 100000 do string.rep('x', 4000000) end")
     }
 
+    @Test(timeout = STOPPED_MS_MAX)
+    fun `loops inside the library's functions are stopped`() {
+        listOf(
+                "table.move({}, 1, 1 << 60, 2)",
+                "table.concat(setmetatable({}, { __index = function() return '' end }), '', 1, 1 << 60)",
+                "while true do string.rep('', 1 << 60) end",
+                "local t = table.move({ 1 }, 1, 100000, 1) t[100000] = 1 while true do table.insert(t, 1, 1) table.remove(t, 1) end",
+                "local t = {} for i = 1, 100000 do t[i] = i end while true do table.sort(t) end",
+                "local t = {} for i = 1, 100000 do t[i] = i end while true do select('#', table.unpack(t)) end",
+                "local s = string.rep('a', 1000000) while true do string.find(s, 'ab', 1, true) end",
+                "local s = string.rep('a', 1000000) while true do utf8.len(s) end",
+                "local s = string.rep('a', 1000000) while true do utf8.offset(s, 1000000) end",
+                "local s = string.rep('a', 100000) while true do select('#', s:byte(1, -1)) end",
+                "local s = string.rep('a', 100000) while true do select('#', utf8.codepoint(s, 1, -1)) end",
+            )
+            .forEach { isStopped(it) }
+    }
+
+    @Test(timeout = STOPPED_MS_MAX)
+    fun `what runs when a value is thrown away is not the extension's to say`() {
+        LuaVm(VmLimits.SCREEN_UI).use { vm ->
+            val source =
+                "function work() return pcall(setmetatable, {}, { __gc = function() while true do end end }) end"
+            assertEquals(LuaResult.Ok(Unit), vm.loadChunk("work.lua", source))
+            assertEquals(LuaResult.Ok(LuaValue.Bool(false)), vm.call("work"))
+        }
+    }
+
+    @Test
+    fun `calls to the host without end are stopped`() {
+        var calls = 0
+        LuaVm(VmLimits.SCREEN_UI).use { vm ->
+            val _ =
+                vm.loadChunk(
+                    "work.lua",
+                    "function work() while true do kiri._host_call('a', 'b') end end",
+                )
+            val result =
+                vm.call("work") { _, _, _ ->
+                    calls += 1
+                    LuaValue.Nil
+                }
+            assertTrue(
+                "expected BudgetExceeded, got $result",
+                result is LuaResult.Err && result.error is LuaError.BudgetExceeded,
+            )
+        }
+        assertTrue("$calls calls", calls in 1_000..10_000)
+    }
+
+    @Test
+    fun `ordinary work on long lists is not`() {
+        LuaVm(VmLimits.SCREEN_UI).use { vm ->
+            val source =
+                """
+                function work()
+                  local t = {}
+                  for i = 1, 20000 do t[i] = (i * 7919) % 20011 end
+                  table.sort(t)
+                  table.move(t, 1, 20000, 2)
+                  table.insert(t, 1, 0)
+                  return #table.concat(t, ",") > 0 and utf8.len(string.rep("a", 100000)) == 100000
+                end
+                """
+            assertEquals(LuaResult.Ok(Unit), vm.loadChunk("work.lua", source))
+            assertEquals(LuaResult.Ok(LuaValue.Bool(true)), vm.call("work"))
+        }
+    }
+
     @Test
     fun `a budget is whole again at the next call`() {
         LuaVm(VmLimits.SCREEN_UI).use { vm ->
-            val _ = vm.loadChunk("next.lua", "function spin() while true do end end function add() return 1 + 1 end")
+            val _ =
+                vm.loadChunk(
+                    "next.lua",
+                    "function spin() while true do end end function add() return 1 + 1 end",
+                )
             val _ = vm.call("spin")
             assertEquals(LuaResult.Ok(LuaValue.of(2)), vm.call("add"))
         }
@@ -106,7 +198,8 @@ class LuaVmTest {
                             collectgarbage = collectgarbage == nil,
                         }
                     end
-                    """.trimIndent(),
+                    """
+                        .trimIndent(),
                 )
             assertTrue(loaded is LuaResult.Ok)
             val result = vm.call("check") as LuaResult.Ok
@@ -130,7 +223,8 @@ class LuaVmTest {
                     function boom()
                         return kiri._host_call("secret", "read", nil)
                     end
-                    """.trimIndent(),
+                    """
+                        .trimIndent(),
                 )
             assertTrue(loaded is LuaResult.Ok)
 
@@ -146,18 +240,30 @@ class LuaVmTest {
                 vm.call("boom") { slice, _, _ ->
                     throw SecurityException("capability $slice denied")
                 }
-            assertTrue("expected RuntimeError, got $err", err is LuaResult.Err && err.error.message.contains("denied"))
+            assertTrue(
+                "expected RuntimeError, got $err",
+                err is LuaResult.Err && err.error.message.contains("denied"),
+            )
         }
     }
 
     @Test
     fun `an argument past the memory cap fails the call and leaves the VM usable`() {
         LuaVm(VmLimits(bytesMax = 256L * 1024L, instructionsMax = 50_000L)).use { vm ->
-            assertTrue(vm.loadChunk("size.lua", "function size(arg) return type(arg) end") is LuaResult.Ok)
-            val rows = LuaValue.Array(List(20_000) { LuaValue.map("name" to LuaValue.of("file-$it")) })
+            assertTrue(
+                vm.loadChunk("size.lua", "function size(arg) return type(arg) end") is LuaResult.Ok
+            )
+            val rows =
+                LuaValue.Array(List(20_000) { LuaValue.map("name" to LuaValue.of("file-$it")) })
             val result = vm.call("size", rows)
-            assertTrue("expected MemoryLimit, got $result", result is LuaResult.Err && result.error is LuaError.MemoryLimit)
-            assertEquals(LuaResult.Ok(LuaValue.Str("string")), vm.call("size", LuaValue.of("small")))
+            assertTrue(
+                "expected MemoryLimit, got $result",
+                result is LuaResult.Err && result.error is LuaError.MemoryLimit,
+            )
+            assertEquals(
+                LuaResult.Ok(LuaValue.Str("string")),
+                vm.call("size", LuaValue.of("small")),
+            )
         }
     }
 

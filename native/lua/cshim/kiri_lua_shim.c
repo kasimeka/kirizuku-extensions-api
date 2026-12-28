@@ -163,6 +163,25 @@ void kiri_charge(lua_State *L, unsigned int units) {
     if (vm != NULL) charge(L, vm, units);
 }
 
+void kiri_charge_items(lua_State *L, lua_Integer items) {
+    if (items < KIRI_ITEMS_FREE) return;
+    kiri_charge(L, items > (lua_Integer)UINT_MAX ? UINT_MAX : (unsigned int)items);
+}
+
+/* The hook does not run in a finalizer, so an extension cannot have one: nothing could stop it. */
+static int l_setmetatable(lua_State *L) {
+    if (lua_type(L, 2) == LUA_TTABLE) {
+        lua_pushliteral(L, "__gc");
+        int type = lua_rawget(L, 2);
+        lua_pop(L, 1);
+        if (type != LUA_TNIL) return luaL_error(L, "a metatable cannot have __gc here");
+    }
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_insert(L, 1);
+    lua_call(L, lua_gettop(L) - 1, 1);
+    return 1;
+}
+
 static void arm_hook(kiri_vm_t *vm) {
     vm->instructions_used = 0;
     vm->budget_exceeded = 0;
@@ -435,6 +454,8 @@ static int l_host_call(lua_State *L) {
     size_t method_len = 0;
     const char *method = luaL_checklstring(L, 2, &method_len);
 
+    charge(L, vm, KIRI_HOST_CALL_UNITS);
+
     kiri_buf_t args_buf = kiri_buf_empty();
     if (lua_gettop(L) >= 3 && !lua_isnoneornil(L, 3)) {
         tlv_enc_state_t enc = { &args_buf, 0 };
@@ -615,6 +636,10 @@ static void open_safe_libs(lua_State *L) {
         lua_pushnil(L);
         lua_setglobal(L, *name);
     }
+
+    lua_getglobal(L, "setmetatable");
+    lua_pushcclosure(L, l_setmetatable, 1);
+    lua_setglobal(L, "setmetatable");
 
     lua_newtable(L);
     lua_pushcfunction(L, l_host_call);

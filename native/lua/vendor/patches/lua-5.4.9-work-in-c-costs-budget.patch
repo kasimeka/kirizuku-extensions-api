@@ -1,0 +1,246 @@
+--- a/src/lstrlib.c
++++ b/src/lstrlib.c
+@@ -26,6 +26,12 @@
+ #include "lualib.h"
+ 
+ 
++/* kiri: a pattern can take a time that is exponential in its length. In kiri_lua_shim.c. */
++extern void kiri_charge (lua_State *L, unsigned int units);
++/* kiri: the work of a loop in C, which the count of instructions does not see. In kiri_lua_shim.c. */
++extern void kiri_charge_items (lua_State *L, lua_Integer items);
++
++
+ /*
+ ** maximum number of captures that a pattern can do during
+ ** pattern-matching. This limit is arbitrary, but must fit in
+@@ -152,7 +158,7 @@
+   const char *s = luaL_checklstring(L, 1, &l);
+   lua_Integer n = luaL_checkinteger(L, 2);
+   const char *sep = luaL_optlstring(L, 3, "", &lsep);
+-  if (n <= 0)
++  if (n <= 0 || l + lsep == 0)
+     lua_pushliteral(L, "");
+   else if (l_unlikely(l + lsep < l || l + lsep > MAXSIZE / n))
+     return luaL_error(L, "resulting string too large");
+@@ -160,6 +166,7 @@
+     size_t totallen = (size_t)n * l + (size_t)(n - 1) * lsep;
+     luaL_Buffer b;
+     char *p = luaL_buffinitsize(L, &b, totallen);
++    kiri_charge_items(L, n / 16);
+     while (n-- > 1) {  /* first n-1 copies (followed by separator) */
+       memcpy(p, s, l * sizeof(char)); p += l;
+       if (lsep > 0) {  /* empty 'memcpy' is not that cheap */
+@@ -186,6 +193,7 @@
+     return luaL_error(L, "string slice too long");
+   n = (int)(pose -  posi) + 1;
+   luaL_checkstack(L, n, "string slice too long");
++  kiri_charge_items(L, n);
+   for (i=0; i<n; i++)
+     lua_pushinteger(L, uchar(s[posi+i-1]));
+   return n;
+@@ -361,6 +369,7 @@
+   const char *p_end;  /* end ('\0') of pattern */
+   lua_State *L;
+   int matchdepth;  /* control for recursive depth (to avoid C stack overflow) */
++  unsigned int steps;  /* taken by this match, charged to the budget of the call */
+   unsigned char level;  /* total number of captures (finished or unfinished) */
+   struct {
+     const char *init;
+@@ -369,6 +378,13 @@
+ } MatchState;
+ 
+ 
++
++#define KIRI_STEPS_CHARGED	1024u
++#define kiri_step(ms) \
++  ((void)((++(ms)->steps % KIRI_STEPS_CHARGED == 0) \
++          && (kiri_charge((ms)->L, KIRI_STEPS_CHARGED), 0)))
++
++
+ /* recursive function */
+ static const char *match (MatchState *ms, const char *s, const char *p);
+ 
+@@ -469,6 +485,7 @@
+ 
+ static int singlematch (MatchState *ms, const char *s, const char *p,
+                         const char *ep) {
++  kiri_step(ms);
+   if (s >= ms->src_end)
+     return 0;
+   else {
+@@ -493,6 +510,7 @@
+     int e = *(p+1);
+     int cont = 1;
+     while (++s < ms->src_end) {
++      kiri_step(ms);
+       if (*s == e) {
+         if (--cont == 0) return s+1;
+       }
+@@ -560,6 +578,7 @@
+   size_t len;
+   l = check_capture(ms, l);
+   len = ms->capture[l].len;
++  kiri_charge(ms->L, (unsigned int)(len / 64));
+   if ((size_t)(ms->src_end-s) >= len &&
+       memcmp(ms->capture[l].init, s, len) == 0)
+     return s+len;
+@@ -571,6 +590,7 @@
+   if (l_unlikely(ms->matchdepth-- == 0))
+     luaL_error(ms->L, "pattern too complex");
+   init: /* using goto to optimize tail recursion */
++  kiri_step(ms);
+   if (p != ms->p_end) {  /* end of pattern? */
+     switch (*p) {
+       case '(': {  /* start capture */
+@@ -670,23 +690,31 @@
+ 
+ 
+ 
+-static const char *lmemfind (const char *s1, size_t l1,
++static const char *lmemfind (lua_State *L, const char *s1, size_t l1,
+                                const char *s2, size_t l2) {
+   if (l2 == 0) return s1;  /* empty strings are everywhere */
+   else if (l2 > l1) return NULL;  /* avoids a negative 'l1' */
+   else {
+     const char *init;  /* to search for a '*s2' inside 's1' */
++    size_t units = 0;
+     l2--;  /* 1st char will be checked by 'memchr' */
+     l1 = l1-l2;  /* 's2' cannot be found after that */
+     while (l1 > 0 && (init = (const char *)memchr(s1, *s2, l1)) != NULL) {
+       init++;   /* 1st char is already checked */
+       if (memcmp(init, s2+1, l2) == 0)
+         return init-1;
+-      else {  /* correct 'l1' and 's1' to try again */
++      else {
++        units += 1 + l2 / 64;
++        if (units >= KIRI_STEPS_CHARGED) {
++          kiri_charge(L, (unsigned int)units);
++          units = 0;
++        }
++        /* correct 'l1' and 's1' to try again */
+         l1 -= init-s1;
+         s1 = init;
+       }
+     }
++    kiri_charge_items(L, (lua_Integer)units);
+     return NULL;  /* not found */
+   }
+ }
+@@ -760,6 +788,7 @@
+   ms->src_init = s;
+   ms->src_end = s + ls;
+   ms->p_end = p + lp;
++  ms->steps = 0;
+ }
+ 
+ 
+@@ -781,7 +810,7 @@
+   /* explicit request or no special characters? */
+   if (find && (lua_toboolean(L, 4) || nospecials(p, lp))) {
+     /* do a plain search */
+-    const char *s2 = lmemfind(s + init, ls - init, p, lp);
++    const char *s2 = lmemfind(L, s + init, ls - init, p, lp);
+     if (s2) {
+       lua_pushinteger(L, (s2 - s) + 1);
+       lua_pushinteger(L, (s2 - s) + lp);
+--- a/src/ltablib.c
++++ b/src/ltablib.c
+@@ -20,6 +20,10 @@
+ #include "lualib.h"
+ 
+ 
++/* kiri: the work of a loop in C, which the count of instructions does not see. In kiri_lua_shim.c. */
++extern void kiri_charge_items (lua_State *L, lua_Integer items);
++
++
+ /*
+ ** Operations that an object must define to mimic a table
+ ** (some functions only need some of them)
+@@ -73,6 +77,7 @@
+       /* check whether 'pos' is in [1, e] */
+       luaL_argcheck(L, (lua_Unsigned)pos - 1u < (lua_Unsigned)e, 2,
+                        "position out of bounds");
++      kiri_charge_items(L, e - pos);
+       for (i = e; i > pos; i--) {  /* move up elements */
+         lua_geti(L, 1, i - 1);
+         lua_seti(L, 1, i);  /* t[i] = t[i - 1] */
+@@ -95,6 +100,7 @@
+     /* check whether 'pos' is in [1, size + 1] */
+     luaL_argcheck(L, (lua_Unsigned)pos - 1u <= (lua_Unsigned)size, 2,
+                      "position out of bounds");
++  kiri_charge_items(L, size - pos);
+   lua_geti(L, 1, pos);  /* result = t[pos] */
+   for ( ; pos < size; pos++) {
+     lua_geti(L, 1, pos + 1);
+@@ -126,6 +132,7 @@
+     n = e - f + 1;  /* number of elements to move */
+     luaL_argcheck(L, t <= LUA_MAXINTEGER - n + 1, 4,
+                   "destination wrap around");
++    kiri_charge_items(L, n);
+     if (t > e || t <= f || (tt != 1 && !lua_compare(L, 1, tt, LUA_OPEQ))) {
+       for (i = 0; i < n; i++) {
+         lua_geti(L, 1, f + i);
+@@ -160,6 +167,10 @@
+   const char *sep = luaL_optlstring(L, 2, "", &lsep);
+   lua_Integer i = luaL_optinteger(L, 3, 1);
+   last = luaL_optinteger(L, 4, last);
++  if (i < last) {
++    lua_Unsigned items = (lua_Unsigned)last - (lua_Unsigned)i;
++    kiri_charge_items(L, items > LUA_MAXINTEGER ? LUA_MAXINTEGER : (lua_Integer)items);
++  }
+   luaL_buffinit(L, &b);
+   for (; i < last; i++) {
+     addfield(L, &b, i);
+@@ -200,6 +211,7 @@
+   if (l_unlikely(n >= (unsigned int)INT_MAX  ||
+                  !lua_checkstack(L, (int)(++n))))
+     return luaL_error(L, "too many results to unpack");
++  kiri_charge_items(L, (lua_Integer)n);
+   for (; i < e; i++) {  /* push arg[i..e - 1] (to avoid overflows) */
+     lua_geti(L, 1, i);
+   }
+@@ -347,6 +359,7 @@
+   while (lo < up) {  /* loop for tail recursion */
+     IdxT p;  /* Pivot index */
+     IdxT n;  /* to be used later */
++    kiri_charge_items(L, (up - lo) / 2);
+     /* sort elements 'lo', 'p', and 'up' */
+     lua_geti(L, 1, lo);
+     lua_geti(L, 1, up);
+--- a/src/lutf8lib.c
++++ b/src/lutf8lib.c
+@@ -21,6 +21,10 @@
+ #include "lualib.h"
+ 
+ 
++/* kiri: the work of a loop in C, which the count of instructions does not see. In kiri_lua_shim.c. */
++extern void kiri_charge_items (lua_State *L, lua_Integer items);
++
++
+ #define MAXUNICODE	0x10FFFFu
+ 
+ #define MAXUTF		0x7FFFFFFFu
+@@ -106,6 +110,7 @@
+                    "initial position out of bounds");
+   luaL_argcheck(L, --posj < (lua_Integer)len, 3,
+                    "final position out of bounds");
++  kiri_charge_items(L, (posj - posi) / 4);
+   while (posi <= posj) {
+     const char *s1 = utf8_decode(s + posi, NULL, !lax);
+     if (s1 == NULL) {  /* conversion error? */
+@@ -140,6 +145,7 @@
+     return luaL_error(L, "string slice too long");
+   n = (int)(pose -  posi) + 1;  /* upper bound for number of returns */
+   luaL_checkstack(L, n, "string slice too long");
++  kiri_charge_items(L, n);
+   n = 0;  /* count the number of returns */
+   se = s + pose;  /* string end */
+   for (s += posi - 1; s < se;) {
+@@ -194,6 +200,7 @@
+   posi = u_posrelat(luaL_optinteger(L, 3, posi), len);
+   luaL_argcheck(L, 1 <= posi && --posi <= (lua_Integer)len, 3,
+                    "position out of bounds");
++  kiri_charge_items(L, (n < 0 ? posi : (lua_Integer)len - posi) / 4);
+   if (n == 0) {
+     /* find beginning of current byte sequence */
+     while (posi > 0 && iscontp(s + posi)) posi--;

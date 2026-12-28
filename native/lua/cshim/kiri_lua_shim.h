@@ -37,6 +37,10 @@ enum {
     KIRI_HOOK_STEP = 4096,
     KIRI_BYTES_PER_INSTRUCTION = 64,
     KIRI_CPU_MS_MAX = 1000,
+    /* Going to the host and back, without what it does there. */
+    KIRI_HOST_CALL_UNITS = 256,
+    /* A loop over fewer costs about as much as the call itself. */
+    KIRI_ITEMS_FREE = 64,
 };
 
 typedef struct kiri_buf {
