@@ -27,6 +27,8 @@ internal object LuaVmBoot {
         permissions: ExtensionPermissions?,
         moduleLoader: (String) -> String?,
         permissionHint: String = "",
+        /** For a screen, which stands still while a call outside `kiri.spawn` is made. */
+        isScreen: Boolean = false,
     ): (String, String, LuaValue) -> LuaValue = { slice, method, args ->
         if (slice == "_require" && method == "load") {
             val name =
@@ -34,6 +36,8 @@ internal object LuaVmBoot {
             val source =
                 moduleLoader(name) ?: throw IllegalArgumentException("module not found: $name")
             LuaValue.Str(source)
+        } else if (isScreen && isWaiting(slice, method)) {
+            throw IllegalStateException(ApiContract.waitError(method))
         } else if (slice == ApiContract.SLICE) {
             val refusal = refusal(capabilities, callContext, permissions, method, args)
             when (refusal) {
@@ -50,6 +54,12 @@ internal object LuaVmBoot {
             throw SecurityException("unknown slice: $slice")
         }
     }
+
+    private val CORE_WAITS = setOf("read_uri", "write_uri", "open_uri", "read_stream")
+
+    private fun isWaiting(slice: String, method: String): Boolean =
+        if (slice == ApiContract.SLICE) ApiContract.methods[method]?.isInstant == false
+        else method in CORE_WAITS
 
     /** Allowed by the manifest, but the user has yet to say so. */
     private class Unasked(capability: Capability) :

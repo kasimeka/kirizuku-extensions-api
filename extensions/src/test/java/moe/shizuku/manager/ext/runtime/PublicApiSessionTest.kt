@@ -3,6 +3,8 @@ package moe.shizuku.manager.ext.runtime
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -285,7 +287,7 @@ class PublicApiSessionTest {
 
         val files =
             apiNamespace("files") {
-                onFollowed("job", { Followed(changes) { state == "over" } }) {
+                onFollowed("job", { Followed.Changing(changes) { state == "over" } }) {
                     asked.incrementAndGet()
                     state.lua()
                 }
@@ -356,6 +358,8 @@ class PublicApiSessionTest {
             session.setShown(false)
             repeat(50) { job.become("$it") }
             job.become("over")
+            while (job.asked.get() < 2) delay(1)
+            session.setShown(true)
             val _ = session.awaitHeard(" 0 over end")
         }
         assertEquals(2, job.asked.get())
@@ -416,8 +420,49 @@ class PublicApiSessionTest {
         val job = FollowedJob()
         follow(job, waitMsMax = 20) { session ->
             session.setShown(false)
-            val _ = session.awaitHeard(" 0 0 0")
+            while (job.asked.get() < 3) delay(1)
         }
+    }
+
+    @Test
+    fun `a reading is taken again at the pace of the host, while it is on screen`() {
+        val taken = AtomicInteger()
+        val thermal =
+            apiNamespace("thermal") {
+                onFollowed("telemetry", { Followed.Reading(pace = 20.milliseconds) }) {
+                    taken.incrementAndGet().lua()
+                }
+            }
+        val entry =
+            """
+            return {
+              init = function()
+                kiri.spawn(function()
+                  for result in kiri.follow(kiri.thermal.telemetry) do kiri.commit({ value = result.value }) end
+                end)
+                return {}
+              end,
+              view = function(state)
+                return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = "t" }), body = kiri.ui.text({ text = tostring(state.value) }) })
+              end,
+            }
+            """
+                .trimIndent()
+        ExtensionSession(
+                manifest = manifest(setOf(Capability.POWER_THERMAL)),
+                preludeSource = File("src/main/assets/extensions/_prelude.lua").readText(),
+                entrySource = entry,
+                moduleLoader = { null },
+                capabilities = CapabilityRegistry({ _, _, _ -> LuaValue.Nil }, listOf(thermal)),
+            )
+            .use { session ->
+                session.start()
+                runBlocking {
+                    withTimeout(ANSWER_MS_MAX) {
+                        val _ = session.state.first { (answerIn(it).toIntOrNull() ?: 0) >= 3 }
+                    }
+                }
+            }
     }
 
     @Test

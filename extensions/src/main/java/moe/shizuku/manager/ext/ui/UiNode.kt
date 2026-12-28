@@ -211,6 +211,8 @@ sealed interface UiNode {
         val id: String,
         val window: ListWindow,
         val items: List<UiNode>,
+        /** Null for rows that reach the screen's edges and touch each other. */
+        val spacingDp: Int? = null,
     ) : UiNode
 
     data class Column(val children: List<UiNode>, val spacingDp: Int = 8) : UiNode

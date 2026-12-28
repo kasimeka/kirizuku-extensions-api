@@ -19,7 +19,10 @@ import moe.shizuku.manager.ext.manifest.ExtensionHooks
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ExtensionManifest
 import moe.shizuku.manager.ext.ui.UiNode
+import moe.shizuku.manager.ext.ui.WindowRequest
 import moe.shizuku.manager.ext.vm.LuaValue
+import moe.shizuku.manager.ext.vm.asIntOrNull
+import moe.shizuku.manager.ext.vm.asMapOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -115,7 +118,7 @@ class ExtensionSessionTest {
             """
             return {
               init = function()
-                kiri.shell.run({ command = "id" })
+                kiri.prefs.get({ key = "id" })
                 return {}
               end,
               view = function() return kiri.ui.screen({}) end,
@@ -138,7 +141,7 @@ class ExtensionSessionTest {
                 }
                 session.start()
                 assertTrue("expected Failed state", failed.await(5, TimeUnit.SECONDS))
-                assertTrue("expected capability message, got: $msg", msg.contains("needs 'shell'"))
+                assertTrue("expected capability message, got: $msg", msg.contains("needs 'prefs'"))
             }
         } finally {
             observerScope.cancel()
@@ -223,10 +226,10 @@ class ExtensionSessionTest {
               init = function() return { taps = 0 } end,
               update = function(state, event)
                 if event.id == "ask" then
-                  kiri.spawn(function() kiri.sleep_ms(1) end)
+                  kiri.spawn(function() kiri.read_uri("x") end)
                 else
                   kiri.spawn(function()
-                    pcall(kiri.sleep_ms, 1)
+                    pcall(kiri.read_uri, "x")
                     state.taps = state.taps + 1
                     kiri.commit(state)
                   end)
@@ -267,6 +270,256 @@ class ExtensionSessionTest {
         runSession(entry, steps = { it.dispatchClick("app") }) { state, nav ->
             assertTrue("the extension failed: $state", state !is UiScreenState.Failed)
             nav == UiNavRequest.OpenAppDetail("com.example", 10)
+        }
+    }
+
+    private val drawn =
+        """
+        local draws = 0
+        local function screen(text)
+          draws = draws + 1
+          return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = text .. " in " .. draws }) })
+        end
+        """
+
+    private fun waiting(
+        entry: String,
+        answer: (Int) -> LuaValue = { LuaValue.Nil },
+        steps: (ExtensionSession) -> Unit = {},
+        title: String,
+    ) {
+        val registry =
+            CapabilityRegistry({ _, _, args ->
+                answer(args.asMapOrNull()?.get("uri").asIntOrNull() ?: 0)
+            })
+        runSession(drawn + entry.trimIndent(), registry, steps) { state, _ ->
+            assertTrue("the extension failed: $state", state !is UiScreenState.Failed)
+            title(state) == title
+        }
+    }
+
+    @Test
+    fun `what comes while the extension is busy is taken in at once and drawn once`() {
+        val busy = CountDownLatch(1)
+        val entry =
+            """
+            return {
+              init = function() return { taps = 0 } end,
+              update = function(state, event)
+                if event.id == "hold" then kiri._core("hold") else state.taps = state.taps + 1 end
+                return state
+              end,
+              view = function(state) return screen("taps " .. state.taps) end,
+            }
+            """
+        val registry =
+            CapabilityRegistry({ _, method, _ ->
+                if (method == "hold") busy.await()
+                LuaValue.Nil
+            })
+        runSession(
+            drawn + entry.trimIndent(),
+            registry,
+            steps = { session ->
+                session.dispatchClick("hold")
+                repeat(20) { session.dispatchClick("tap") }
+                busy.countDown()
+            },
+        ) { state, _ ->
+            title(state)?.startsWith("taps 20 in ") == true &&
+                title(state)!!.substringAfterLast(' ').toInt() <= 3
+        }
+    }
+
+    @Test
+    fun `tasks that commit together are drawn together`() =
+        waiting(
+            """
+        return {
+          init = function()
+            for _ = 1, 30 do
+              kiri.spawn(function()
+                kiri.read_uri(1)
+                local state = kiri.state()
+                state.done = state.done + 1
+                if state.done == 30 then state.draws = draws end
+                kiri.commit(state)
+              end)
+            end
+            return { done = 0 }
+          end,
+          view = function(state) return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = (state.done == 30 and "all" or "some") }) }) end,
+        }
+        """,
+            title = "all",
+        )
+
+    @Test
+    fun `a newer task of the same name ends the older where it waits`() {
+        val older = CountDownLatch(1)
+        try {
+            waiting(
+                """
+                local function load(which)
+                  kiri.latest("load", function()
+                    kiri.read_uri(which)
+                    local state = kiri.state()
+                    state.heard = state.heard .. which
+                    kiri.commit(state)
+                  end)
+                end
+                return {
+                  init = function()
+                    load(1)
+                    load(2)
+                    return { heard = "" }
+                  end,
+                  view = function(state) return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = state.heard }) }) end,
+                }
+                """,
+                answer = {
+                    if (it == 1) older.await()
+                    LuaValue.Nil
+                },
+                title = "2",
+            )
+        } finally {
+            older.countDown()
+        }
+    }
+
+    @Test
+    fun `more tasks than the limit are an error`() {
+        val entry =
+            """
+            return {
+              init = function()
+                for _ = 1, 65 do kiri.spawn(function() kiri.read_uri(1) end) end
+                return {}
+              end,
+              view = function() return kiri.ui.screen({}) end,
+            }
+            """
+        runSession(entry, steps = {}) { state, _ ->
+            state is UiScreenState.Failed && "64 tasks" in state.message
+        }
+    }
+
+    @Test
+    fun `a screen cannot stand still for an answer`() {
+        val entry =
+            """
+            return {
+              init = function() return {} end,
+              update = function() kiri.read_uri("x") end,
+              view = function() return kiri.ui.screen({}) end,
+            }
+            """
+        runSession(entry, steps = { it.dispatchClick("read") }) { state, _ ->
+            state is UiScreenState.Failed && "inside kiri.spawn" in state.message
+        }
+    }
+
+    @Test
+    fun `a task that never rests is slowed down, and the user is still heard`() {
+        val slowed = CountDownLatch(1)
+        val entry =
+            """
+            return {
+              init = function()
+                kiri.spawn(function()
+                  while true do
+                    kiri.prefs.get({ key = "k" })
+                    kiri.commit(kiri.state())
+                  end
+                end)
+                return { taps = 0 }
+              end,
+              update = function(state) state.taps = state.taps + 1 return state end,
+              view = function(state) return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = "taps " .. state.taps }) }) end,
+            }
+            """
+        ExtensionSession(
+                manifest(),
+                prelude(),
+                entry.trimIndent(),
+                { null },
+                prefsRegistry { LuaValue.Nil },
+                logger = { event, _, _ ->
+                    if (event == ExtensionLogEvent.SLOWED) slowed.countDown()
+                },
+            )
+            .use { session ->
+                session.start()
+                assertTrue("not slowed", slowed.await(5, TimeUnit.SECONDS))
+                session.dispatchClick("tap")
+                runBlocking {
+                    withTimeout(1_000) {
+                        val _ = session.state.first { title(it) == "taps 1" }
+                    }
+                }
+            }
+    }
+
+    @Test
+    fun `drawing without end is slowed down however cheap it is`() {
+        val slowed = CountDownLatch(1)
+        val entry =
+            """
+            return {
+              init = function()
+                kiri.spawn(function()
+                  while true do
+                    kiri.read_uri(1)
+                    kiri.commit({})
+                  end
+                end)
+                return {}
+              end,
+              view = function() return kiri.ui.screen({}) end,
+            }
+            """
+        ExtensionSession(
+                manifest(),
+                prelude(),
+                entry.trimIndent(),
+                { null },
+                CapabilityRegistry({ _, _, _ -> LuaValue.Nil }),
+                logger = { event, _, _ ->
+                    if (event == ExtensionLogEvent.SLOWED) slowed.countDown()
+                },
+            )
+            .use { session ->
+                session.start()
+                assertTrue("not slowed", slowed.await(5, TimeUnit.SECONDS))
+            }
+    }
+
+    @Test
+    fun `of many rows only those near the screen are made`() {
+        val entry =
+            """
+            local made = 0
+            return {
+              init = function() return {} end,
+              view = function()
+                made = 0
+                local rows = kiri.ui.rows({ id = "all", head = { kiri.ui.note({ text = "top" }) }, count = 100000, row = function(index)
+                  made = made + 1
+                  return kiri.ui.text({ text = "row " .. index })
+                end })
+                return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = "made " .. made }), body = rows })
+              end,
+            }
+            """
+        runSession(
+            entry,
+            steps = { it.dispatchWindow("all", WindowRequest(offset = 500, limit = 80)) },
+        ) { state, _ ->
+            val list = (state as? UiScreenState.Ready)?.screen?.body as? UiNode.PagedList
+            title(state) == "made 80" &&
+                list?.window?.total == 100_001 &&
+                (list.items.first() as UiNode.TextBlock).text == "row 500"
         }
     }
 }

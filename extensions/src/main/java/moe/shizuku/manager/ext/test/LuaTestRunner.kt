@@ -244,6 +244,11 @@ object LuaTestRunner {
             .filterNot { it.isOpenTo(manifest.capabilities) }
             .forEach { appendLine("  [${luaQuote(it.path)}] = ${luaQuote(it.capability.id)},") }
         appendLine("}")
+        appendLine("__kiri_instant = {")
+        ApiContract.methods.values
+            .filter { it.isInstant }
+            .forEach { appendLine("  [${luaQuote(it.path)}] = true,") }
+        appendLine("}")
         appendLine("__kiri_modules = {}")
         appendLine("__kiri_loaded = {}")
         appendLine("function __kiri_register(name, fn) __kiri_modules[name] = fn end")

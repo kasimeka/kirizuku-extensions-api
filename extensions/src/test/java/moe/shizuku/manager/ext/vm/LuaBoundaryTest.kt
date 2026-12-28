@@ -137,7 +137,7 @@ class LuaBoundaryTest {
                 kiri._register(ext)
                 function __kiri_test_entry()
                   kiri._mount()
-                  local r = kiri._dispatch({ type = "click", id = "go" })
+                  local r = kiri._dispatch({ { type = "click", id = "go" } })
                   return r.view.text
                 end
                 """
@@ -157,7 +157,7 @@ class LuaBoundaryTest {
                 kiri._register(ext)
                 function __kiri_test_entry()
                   kiri._mount()
-                  return kiri._dispatch({ type = "click", id = "go" })
+                  return kiri._dispatch({ { type = "click", id = "go" } })
                 end
                 """
             )

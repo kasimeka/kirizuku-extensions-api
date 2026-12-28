@@ -101,6 +101,17 @@ end
 
 local More = {}
 
+-- While the screen handles an event or draws, which is when it cannot wait for an answer.
+local on_screen = false
+
+local function as_screen(fn, ...)
+  on_screen = true
+  local results = table.pack(pcall(fn, ...))
+  on_screen = false
+  if not results[1] then error(results[2], 0) end
+  return table.unpack(results, 2, results.n)
+end
+
 -- What a host handler answers to `kiri.follow` when `value` is not the last.
 function M.more(value)
   return setmetatable({ value = value }, More)
@@ -118,6 +129,10 @@ local function answer_api(handler, path, args)
       "kiri." .. path .. " needs '" .. __kiri_undeclared[path] .. "' in the manifest's capabilities",
       3
     )
+  end
+  local _, is_main = coroutine.running()
+  if on_screen and is_main and not __kiri_instant[path] then
+    error("kiri." .. path .. " waits for its answer, so call it inside kiri.spawn", 3)
   end
   local namespace, name = string.match(path, "^([%w_]+)%.([%w_]+)$")
   local value = nil
@@ -137,7 +152,7 @@ function M.with_host(handler, fn)
   local prev_commit = kiri.commit
   local prev_state = kiri.state
   local prev_toast = kiri.toast
-  local prev_sleep = kiri.sleep_ms
+  local prev_latest = kiri.latest
   local prev_open = kiri.open_extension
   local prev_pick_open = kiri.pick_open_document
   local prev_pick_create = kiri.pick_create_document
@@ -158,8 +173,8 @@ function M.with_host(handler, fn)
         flushing = false
         error("kiri_test: spawn queue exceeded 128 iterations", 2)
       end
-      local work = table.remove(queue, 1)
-      work()
+      local task = table.remove(queue, 1)
+      task.work()
     end
     flushing = false
   end
@@ -175,17 +190,17 @@ function M.with_host(handler, fn)
       state = s
     end,
     mount = function(ext)
-      state = ext.init()
+      state = as_screen(ext.init)
       flush()
       return state
     end,
     send = function(ext, ev)
-      state = ext.update(state, ev)
+      state = as_screen(ext.update, state, ev)
       flush()
       return state
     end,
     view = function(ext)
-      return ext.view(state)
+      return as_screen(ext.view, state)
     end,
   }
 
@@ -204,7 +219,13 @@ function M.with_host(handler, fn)
     return answer_api(handler, path, args)
   end
   kiri.spawn = function(work)
-    queue[#queue + 1] = coroutine.wrap(work)
+    queue[#queue + 1] = { work = coroutine.wrap(work) }
+  end
+  kiri.latest = function(name, work)
+    for index = #queue, 1, -1 do
+      if queue[index].name == name then table.remove(queue, index) end
+    end
+    queue[#queue + 1] = { name = name, work = coroutine.wrap(work) }
   end
   kiri.commit = function(s)
     state = s
@@ -214,9 +235,6 @@ function M.with_host(handler, fn)
   end
   kiri.toast = function(msg)
     toasts[#toasts + 1] = msg
-  end
-  kiri.sleep_ms = function()
-    return false
   end
   kiri.open_extension = function(id)
     opened[#opened + 1] = id
@@ -239,7 +257,7 @@ function M.with_host(handler, fn)
   kiri.commit = prev_commit
   kiri.state = prev_state
   kiri.toast = prev_toast
-  kiri.sleep_ms = prev_sleep
+  kiri.latest = prev_latest
   kiri.open_extension = prev_open
   kiri.pick_open_document = prev_pick_open
   kiri.pick_create_document = prev_pick_create

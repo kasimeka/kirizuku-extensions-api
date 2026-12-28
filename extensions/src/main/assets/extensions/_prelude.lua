@@ -3,8 +3,22 @@
 ---@diagnostic disable-next-line: undefined-field
 local host_call = kiri._host_call
 
+-- Work that is under way at once. More of it is a loop that starts tasks faster than they end.
+local TASKS_MAX = 64
+-- Built whole each time the screen is drawn, however few of them show. `ui.rows` has no such limit.
+local CHILDREN_MAX = 256
+local ROWS_FIRST = 60
+
 local next_job_id = 0
 local pending_jobs = {}
+local tasks_live = 0
+-- The newest task of each name of `kiri.latest`, and the names of the tasks that have one.
+local newest = {}
+local names = setmetatable({}, { __mode = "k" })
+local cancelled_jobs = {}
+-- Which rows of each `ui.rows` the screen last showed.
+local windows = {}
+local windows_drawn = {}
 local current_state = nil
 local current_ext = nil
 local state_dirty = false
@@ -272,6 +286,17 @@ local function make_node(kind, props)
   return node
 end
 
+local function make_container(kind, field, props)
+  local children = props and props[field]
+  if type(children) == "table" and #children > CHILDREN_MAX then
+    error(
+      "ui." .. kind .. " takes up to " .. CHILDREN_MAX .. " " .. field .. "; use ui.rows for more",
+      3
+    )
+  end
+  return make_node(kind, props)
+end
+
 local ui = {
   tone = ui_tone,
   card_tone = ui_card_tone,
@@ -291,7 +316,34 @@ local ui = {
     return make_node("tabs", props)
   end,
   list = function(props)
-    return make_node("list", props)
+    return make_container("list", "items", props)
+  end,
+  -- What is in `head` and then as many rows as `count` says, of which only those near the screen are made.
+  rows = function(props)
+    require_id("rows", props)
+    if math.type(props.count) ~= "integer" or props.count < 0 then
+      error("ui.rows requires an integer 'count'", 2)
+    end
+    if type(props.row) ~= "function" then error("ui.rows requires a 'row' function", 2) end
+    local head = props.head or {}
+    if #head > CHILDREN_MAX then
+      error("ui.rows takes up to " .. CHILDREN_MAX .. " parts in its head", 2)
+    end
+    local window = windows[props.id] or { offset = 0, limit = ROWS_FIRST }
+    windows_drawn[props.id] = window
+    local total = #head + props.count
+    local first = math.min(window.offset, math.max(total - window.limit, 0))
+    local items = {}
+    for index = first + 1, math.min(first + window.limit, total) do
+      items[#items + 1] = head[index] or props.row(index - #head)
+    end
+    return make_node("paged_list", {
+      id = props.id,
+      items = items,
+      offset = first,
+      total = total,
+      spacing_dp = props.spacing_dp or 12,
+    })
   end,
   paged_list = function(props)
     require_id("paged_list", props)
@@ -309,13 +361,13 @@ local ui = {
     return make_node("paged_list", props)
   end,
   column = function(props)
-    return make_node("column", props)
+    return make_container("column", "children", props)
   end,
   row = function(props)
-    return make_node("row", props)
+    return make_container("row", "children", props)
   end,
   flow_row = function(props)
-    return make_node("flow_row", props)
+    return make_container("flow_row", "children", props)
   end,
   segmented_card = function(props)
     if type(props) == "table" then
@@ -324,7 +376,7 @@ local ui = {
     return make_node("segmented_card", props)
   end,
   segmented_column = function(props)
-    return make_node("segmented_column", props)
+    return make_container("segmented_column", "items", props)
   end,
   list_item = function(props)
     return make_node("list_item", props)
@@ -423,7 +475,7 @@ local ui = {
     return make_node("sparkline", props)
   end,
   grid = function(props)
-    return make_node("grid", props)
+    return make_container("grid", "children", props)
   end,
   surface = function(props)
     if type(props) == "table" then
@@ -514,10 +566,28 @@ local ui = {
 
 kiri.ui = ui
 
+local function finish(co)
+  tasks_live = tasks_live - 1
+  local name = names[co]
+  if name ~= nil and newest[name] == co then newest[name] = nil end
+end
+
 local function pump(co, ...)
   local ok, yielded = coroutine.resume(co, ...)
-  if not ok then error(yielded, 0) end
-  if coroutine.status(co) == "dead" then return nil end
+  if not ok then
+    finish(co)
+    error(yielded, 0)
+  end
+  if coroutine.status(co) == "dead" then
+    finish(co)
+    return nil
+  end
+  -- One that started its own successor ends where it next waits.
+  if names[co] ~= nil and newest[names[co]] ~= co then
+    coroutine.close(co)
+    finish(co)
+    return nil
+  end
   if type(yielded) == "table" and yielded.__kiri_await then
     next_job_id = next_job_id + 1
     local job_id = next_job_id
@@ -530,7 +600,9 @@ local function pump(co, ...)
       follow = yielded.follow,
     }
   end
-  return nil
+  coroutine.close(co)
+  finish(co)
+  error("a task can only wait with the functions of kiri", 0)
 end
 
 -- Lua 5.4 names the main coroutine too, and only a spawned one can wait.
@@ -554,12 +626,44 @@ end
 -- Set while `init` runs: its work starts once there is a state for it to read.
 local spawned_by_init = nil
 
-function kiri.spawn(fn)
+local function cancel(co)
+  for id, waiting in pairs(pending_jobs) do
+    if waiting == co then
+      pending_jobs[id] = nil
+      cancelled_jobs[#cancelled_jobs + 1] = id
+      coroutine.close(co)
+      tasks_live = tasks_live - 1
+      return
+    end
+  end
+end
+
+local function start(fn, name)
   if spawned_by_init ~= nil then
-    spawned_by_init[#spawned_by_init + 1] = fn
+    spawned_by_init[#spawned_by_init + 1] = { fn = fn, name = name }
     return
   end
-  enqueue_job(pump(coroutine.create(fn)))
+  if name ~= nil and newest[name] ~= nil then cancel(newest[name]) end
+  if tasks_live >= TASKS_MAX then
+    error("kiri.spawn: " .. TASKS_MAX .. " tasks are under way already", 3)
+  end
+  local co = coroutine.create(fn)
+  if name ~= nil then
+    names[co] = name
+    newest[name] = co
+  end
+  tasks_live = tasks_live + 1
+  enqueue_job(pump(co))
+end
+
+function kiri.spawn(fn)
+  start(fn, nil)
+end
+
+-- As `kiri.spawn`, but ends the task that was started before under the same name, wherever it waits.
+function kiri.latest(name, fn)
+  assert_string("kiri.latest: the name", name)
+  start(fn, name)
 end
 
 -- A view looks up dozens of texts, so the languages are asked of the host once each time it calls in.
@@ -853,10 +957,6 @@ function kiri.json_decode(text)
   return kiri._core("json_decode", { text = text })
 end
 
-function kiri.sleep_ms(ms)
-  return kiri._core_await("sleep", { ms = ms })
-end
-
 function kiri.pick_open_document(mime_types)
   return kiri._core_await("pick_open_document", { mime_types = mime_types or { "*/*" } })
 end
@@ -876,6 +976,20 @@ function kiri._register(ext)
   current_ext = ext
 end
 
+local function draw()
+  state_dirty = false
+  windows_drawn = {}
+  local view = current_ext.view and current_ext.view(current_state) or ui.screen {}
+  windows = windows_drawn
+  return view
+end
+
+local function step(view)
+  local cancelled = cancelled_jobs
+  cancelled_jobs = {}
+  return { view = view, jobs = drain_jobs(), cancelled = cancelled, dirty = state_dirty }
+end
+
 function kiri._mount()
   if current_ext == nil then
     return { view = ui.error_card { message = "extension did not return a table" }, jobs = {} }
@@ -885,32 +999,37 @@ function kiri._mount()
   current_state = current_ext.init and current_ext.init() or {}
   local starting = spawned_by_init
   spawned_by_init = nil
-  for _, fn in ipairs(starting) do
-    kiri.spawn(fn)
+  for _, task in ipairs(starting) do
+    start(task.fn, task.name)
   end
-  state_dirty = false
-  local view = current_ext.view and current_ext.view(current_state) or ui.screen {}
-  return {
-    view = view,
-    jobs = drain_jobs(),
-  }
+  return step(draw())
 end
 
-function kiri._dispatch(event)
+local function take_in(event)
+  if event.type == "window" and windows[event.id] ~= nil then
+    windows[event.id] = { offset = event.offset, limit = event.limit }
+  elseif current_ext.update then
+    local next_state = current_ext.update(current_state, event)
+    if next_state ~= nil then current_state = next_state end
+  end
+end
+
+-- What the user did since the last call, which the screen is drawn after once.
+function kiri._dispatch(events)
   if current_ext == nil then
     return { view = ui.error_card { message = "extension not mounted" }, jobs = {} }
   end
   languages_known = nil
-  if current_ext.update then
-    local next_state = current_ext.update(current_state, event)
-    if next_state ~= nil then current_state = next_state end
+  for _, event in ipairs(events) do
+    take_in(event)
   end
-  state_dirty = false
-  local view = current_ext.view and current_ext.view(current_state) or ui.screen {}
-  return {
-    view = view,
-    jobs = drain_jobs(),
-  }
+  return step(draw())
+end
+
+-- What tasks committed since the screen was last drawn; the session decides when.
+function kiri._draw()
+  languages_known = nil
+  return step(state_dirty and current_ext ~= nil and draw() or nil)
 end
 
 function kiri._resume(payload)
@@ -929,15 +1048,7 @@ function kiri._resume(payload)
       pcall(kiri.toast, tostring(payload.value))
     end
   end
-  local view = nil
-  if state_dirty and current_ext ~= nil and current_ext.view then
-    state_dirty = false
-    view = current_ext.view(current_state)
-  end
-  return {
-    view = view,
-    jobs = drain_jobs(),
-  }
+  return step(nil)
 end
 
 function kiri._hook(payload)

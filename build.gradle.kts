@@ -5,5 +5,5 @@ plugins {
 
 allprojects {
     group = "kirizuku.extensions"
-    version = "5.5.0"
+    version = "6.0.0"
 }

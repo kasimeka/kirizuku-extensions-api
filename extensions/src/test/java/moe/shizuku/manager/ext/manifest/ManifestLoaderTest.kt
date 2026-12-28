@@ -19,7 +19,7 @@ class ManifestLoaderTest {
                     version = "1.2.3",
                     description = "Example tool",
                     icon = "outlined.shield",
-                    api = 5,
+                    api = 6,
                     min_sdk = 30,
                     capabilities = { "power.actions", "prefs" },
                     hooks = { is_active = true, switch = true },
@@ -39,7 +39,7 @@ class ManifestLoaderTest {
 
     private fun withRepo(repo: String) =
         ManifestLoader.load(
-            """return { id = "x", name = "Power", version = "1", api = 5, repo = $repo }"""
+            """return { id = "x", name = "Power", version = "1", api = 6, repo = $repo }"""
         )
 
     @Test
@@ -59,7 +59,7 @@ class ManifestLoaderTest {
 
     private fun watching(fields: String) =
         ManifestLoader.load(
-            """return { id = "x", name = "Power", version = "1", api = 5, $fields }"""
+            """return { id = "x", name = "Power", version = "1", api = 6, $fields }"""
         )
 
     private fun watched(fields: String) = (watching(fields) as ManifestResult.Ok).manifest
@@ -215,7 +215,7 @@ class ManifestLoaderTest {
 
     private fun translated(translations: String) =
         ManifestLoader.load(
-            """return { id = "x", name = "Power", description = "Reboot", version = "1", api = 5, translations = $translations }"""
+            """return { id = "x", name = "Power", description = "Reboot", version = "1", api = 6, translations = $translations }"""
         )
 
     @Test
@@ -252,7 +252,7 @@ class ManifestLoaderTest {
                         id = "single_file",
                         name = "Single File",
                         version = "0.1.0",
-                        api = 5,
+                        api = 6,
                     },
                     init = function() return {} end,
                 }
@@ -266,7 +266,7 @@ class ManifestLoaderTest {
     @Test
     fun `rejects invalid id api capability and traversal`() {
         assertTrue(
-            ManifestLoader.load("""return { id = "../bad", name = "X", version = "1", api = 5 }""")
+            ManifestLoader.load("""return { id = "../bad", name = "X", version = "1", api = 6 }""")
                 is ManifestResult.Err
         )
         assertTrue(
@@ -275,25 +275,25 @@ class ManifestLoaderTest {
         )
         assertTrue(
             ManifestLoader.load(
-                """return { id = "ok", name = "X", version = "1", api = 5, capabilities = { "nope" } }"""
+                """return { id = "ok", name = "X", version = "1", api = 6, capabilities = { "nope" } }"""
             ) is ManifestResult.Err
         )
         assertTrue(
             ManifestLoader.load(
-                """return { id = "ok", name = "X", version = "1", api = 5, entry = "../evil.lua" }"""
+                """return { id = "ok", name = "X", version = "1", api = 6, entry = "../evil.lua" }"""
             ) is ManifestResult.Err
         )
     }
 
     @Test
     fun `an extension of another api is refused with both versions`() {
-        for (api in listOf(1, 2, 3, 4, 6)) {
+        for (api in listOf(1, 2, 3, 4, 5, 7)) {
             val result =
                 ManifestLoader.load(
                     """return { id = "ok", name = "X", version = "1", api = $api }"""
                 )
             assertEquals(
-                ManifestResult.Err("manifest.api is $api, and this app runs extensions of api 5"),
+                ManifestResult.Err("manifest.api is $api, and this app runs extensions of api 6"),
                 result,
             )
         }
@@ -305,7 +305,7 @@ class ManifestLoaderTest {
             ManifestLoader.load(
                 """
                 kiri._host_call("power.actions", "reboot", {})
-                return { id = "ok", name = "X", version = "1", api = 5 }
+                return { id = "ok", name = "X", version = "1", api = 6 }
                 """
                     .trimIndent()
             )

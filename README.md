@@ -25,7 +25,7 @@ return {
   version = "1.0.0",
   description = "Example extension",
   icon = "outlined.widgets",
-  api = 5,
+  api = 6,
   min_sdk = 24,
   entry = "init.lua",
   has_ui = true,
@@ -62,7 +62,7 @@ sh gradlew :extensions:testDebugUnitTest :extensions:lintDebug
 
 - Assertions: `eq`, `ne`, `deep_eq` (with key-path mismatch diffs), `truthy`, `falsy`, `throws`, `has_tag`, `spy`
 - Host answers: `t.page(items)` for a list, `t.fail(code, message)` for a refusal; a call without its capability in `manifest.lua` fails the test
-- Lifecycle harness: `t.with_host(handler, fn)` answering `kiri.<namespace>` with `handler(namespace, name, args)`, and wrapping `kiri.spawn` (queued + flushed after `init`/`update`), `kiri.commit`, `kiri.state`, `kiri.toast`, `kiri.sleep_ms`, `kiri.open_extension`, and `kiri.pick_*_document`
+- Lifecycle harness: `t.with_host(handler, fn)` answering `kiri.<namespace>` with `handler(namespace, name, args)`, and wrapping `kiri.spawn` and `kiri.latest` (queued + flushed after `init`/`update`), `kiri.commit`, `kiri.state`, `kiri.toast`, `kiri.open_extension`, and `kiri.pick_*_document`
 - `LuaTestRunner.validateScreen(luaValue)` to validate UI output via the real `UiNodeParser.parseScreen`
 
 ```lua

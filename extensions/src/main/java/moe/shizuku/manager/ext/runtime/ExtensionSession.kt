@@ -1,14 +1,19 @@
 package moe.shizuku.manager.ext.runtime
 
 import java.util.concurrent.Executors
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel as cancelScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +49,7 @@ import moe.shizuku.manager.ext.vm.LuaValue
 import moe.shizuku.manager.ext.vm.LuaVm
 import moe.shizuku.manager.ext.vm.VmLimits
 import moe.shizuku.manager.ext.vm.asArrayOrNull
+import moe.shizuku.manager.ext.vm.asBoolOrNull
 import moe.shizuku.manager.ext.vm.asIntOrNull
 import moe.shizuku.manager.ext.vm.asMapOrNull
 import moe.shizuku.manager.ext.vm.asStrOrNull
@@ -130,14 +136,20 @@ class ExtensionSession(
 
     private val isShown = MutableStateFlow(true)
     private val answeredNs = mutableMapOf<String, Long>()
-    /** How long the screen last took to take in an answer, by the call that it was of. */
-    private val rebuildNs = mutableMapOf<String, Long>()
     private var followsOpen = 0
 
+    private val events = EventQueue()
+    private val jobs = mutableMapOf<Int, Job>()
     /**
-     * While it is not, nothing wakes the extension by itself: neither what it follows nor its own
-     * `kiri.sleep_ms`.
+     * Seconds of the VM's time for what tasks do and have drawn; a touch is always answered at
+     * once.
      */
+    private val work = Allowance.ofWork()
+    private val calls = Allowance(unitsMax = CALLS_MAX, unitsPerSecond = CALLS_PER_SECOND)
+    private var redraw: Job? = null
+    private var wasSlowed = false
+
+    /** While it is not, nothing that the extension follows wakes it, and nothing is drawn. */
     fun setShown(shown: Boolean) {
         isShown.value = shown
     }
@@ -187,12 +199,15 @@ class ExtensionSession(
 
     fun dispatch(event: LuaValue) {
         if (closed) return
-        scope.launch { deliver(event) }
+        val isSentFor = synchronized(events) { events.add(event) }
+        if (!isSentFor) scope.launch { deliver() }
     }
 
-    private fun deliver(event: LuaValue) {
+    private fun deliver() {
         val instance = vm ?: return
-        handleStepResult(instance.call("kiri._dispatch", event, handleHostCall))
+        val taken = synchronized(events) { events.takeAll() }
+        if (taken.isEmpty()) return
+        handleStepResult(instance.call("kiri._dispatch", LuaValue.Array(taken), handleHostCall))
     }
 
     /** One Back press, decided in turn after the events before it, so on the screen they led to. */
@@ -204,7 +219,10 @@ class ExtensionSession(
         scope.launch {
             val step = (_state.value as? UiScreenState.Ready)?.screen?.backStep() ?: BackStep.Leave
             when (step) {
-                is BackStep.Send -> deliver(step.event)
+                is BackStep.Send -> {
+                    val _ = synchronized(events) { events.add(step.event) }
+                    deliver()
+                }
                 BackStep.Stay -> Unit
                 BackStep.Leave -> _navRequest.value = UiNavRequest.Leave
             }
@@ -248,6 +266,7 @@ class ExtensionSession(
             permissions,
             moduleLoader,
             permissionHint = " — call it inside kiri.spawn",
+            isScreen = true,
         )
 
     private fun handleStepResult(result: LuaResult<LuaValue>) {
@@ -259,11 +278,52 @@ class ExtensionSession(
                 if (viewValue != null && viewValue !is LuaValue.Nil) {
                     _state.value = UiScreenState.Ready(UiNodeParser.parseScreen(viewValue))
                 }
-                val jobs = map["jobs"].asArrayOrNull().orEmpty()
-                jobs.forEach(::launchJob)
+                map["cancelled"].asArrayOrNull().orEmpty().forEach { id ->
+                    id.asIntOrNull()?.let(jobs::remove)?.cancel()
+                }
+                map["jobs"].asArrayOrNull().orEmpty().forEach(::launchJob)
+                if (map["dirty"].asBoolOrNull() == true) drawSoon()
             }
         }
     }
+
+    /**
+     * What tasks changed, together, once there is somebody to see it and the extension has rested.
+     */
+    private fun drawSoon() {
+        if (redraw?.isActive == true) return
+        redraw = scope.launch {
+            isShown.first { it }
+            rest(work, "kiri.commit")
+            val instance = vm ?: return@launch
+            redraw = null
+            timed(work) { handleStepResult(instance.call("kiri._draw", hostCall = handleHostCall)) }
+            work.take(now(), DRAWING_S)
+        }
+    }
+
+    private suspend fun rest(allowance: Allowance, busyWith: String) {
+        val wait = allowance.wait(now())
+        if (wait == Duration.ZERO) return
+        if (!wasSlowed) {
+            wasSlowed = true
+            logger.log(
+                ExtensionLogEvent.SLOWED,
+                manifest.id.value,
+                ExtensionLogContext(detail = busyWith),
+            )
+        }
+        delay(wait)
+    }
+
+    private inline fun timed(allowance: Allowance, block: () -> Unit) {
+        val startedAt = now()
+        block()
+        val endedAt = now()
+        allowance.take(endedAt, (endedAt - startedAt) / 1.seconds)
+    }
+
+    private fun now(): Duration = System.nanoTime().nanoseconds
 
     private fun launchJob(rawJob: LuaValue) {
         val jobMap = rawJob.asMapOrNull() ?: return
@@ -271,16 +331,18 @@ class ExtensionSession(
         val slice = jobMap["slice"].asStrOrNull() ?: return
         val method = jobMap["method"].asStrOrNull() ?: return
         val args = jobMap["args"] ?: LuaValue.Nil
-        scope.launch {
+        jobs[jobId] = scope.launch {
             val outcome =
                 if (slice == CoreFunctions.SLICE && isPickerMethod(method)) {
                     runCatching { awaitPicker(method, args) }
                 } else if (slice == CoreFunctions.SLICE && isNavMethod(method)) {
                     runCatching { dispatchNav(method, args) }
-                } else if (slice == CoreFunctions.SLICE && method == "sleep") {
-                    runCatching { sleep(args) }
                 } else if (slice == ApiContract.SLICE) {
-                    runCatching { callApi(method, args, jobMap["follow"]) }
+                    runCatching {
+                        rest(calls, "kiri.$method")
+                        calls.take(now(), 1.0)
+                        callApi(method, args, jobMap["follow"])
+                    }
                 } else {
                     runCatching {
                         withContext(Dispatchers.IO) {
@@ -288,8 +350,11 @@ class ExtensionSession(
                         }
                     }
                 }
+            ensureActive()
+            rest(work, "kiri.$method")
             if (closed) return@launch
             val instance = vm ?: return@launch
+            val _ = jobs.remove(jobId)
             val resumePayload =
                 outcome.fold(
                     onSuccess = { value ->
@@ -316,9 +381,9 @@ class ExtensionSession(
                         )
                     },
                 )
-            val resumedNs = System.nanoTime()
-            handleStepResult(instance.call("kiri._resume", resumePayload, handleHostCall))
-            if (slice == ApiContract.SLICE) rebuildNs[method] = System.nanoTime() - resumedNs
+            timed(work) {
+                handleStepResult(instance.call("kiri._resume", resumePayload, handleHostCall))
+            }
         }
     }
 
@@ -368,14 +433,24 @@ class ExtensionSession(
             }
             followsOpen += 1
             try {
-                withTimeoutOrNull(waitMsMax) { awaitNews(seen, followed, path) }
+                when (followed) {
+                    is Followed.Changing ->
+                        withTimeoutOrNull(waitMsMax) { awaitNews(seen, followed, path) }
+                    is Followed.Reading -> {
+                        delay(followed.pace)
+                        withTimeoutOrNull(waitMsMax) { isShown.first { it } }
+                    }
+                }
             } finally {
                 followsOpen -= 1
             }
         }
         // Read before the state is, so that a change from here on counts as not seen.
-        val now = followed.changes.count.value
-        val isOver = followed.isOver()
+        val (now, isOver) =
+            when (followed) {
+                is Followed.Changing -> followed.changes.count.value to followed.isOver()
+                is Followed.Reading -> 0 to false
+            }
         val answer = withContext(Dispatchers.IO) { capabilities.invokeApi(callContext, path, args) }
         answeredNs[path] = System.nanoTime()
         val fields = answer.asMapOrNull().orEmpty()
@@ -383,23 +458,15 @@ class ExtensionSession(
     }
 
     /**
-     * Changes that come faster than [answerSpacing] are answered together, since each answer
-     * rebuilds the screen; the end waits neither for that nor for the screen.
+     * Changes that come faster than [ANSWER_SPACING] are answered together, since each answer wakes
+     * the extension; the end waits neither for that nor for the screen.
      */
-    private suspend fun awaitNews(seen: Int, followed: Followed, path: String) {
+    private suspend fun awaitNews(seen: Int, followed: Followed.Changing, path: String) {
         val changes = followed.changes.count
         changes.first { it != seen }
         val since = (System.nanoTime() - (answeredNs[path] ?: 0)).nanoseconds
-        val spacing = answerSpacing((rebuildNs[path] ?: 0).nanoseconds)
-        withTimeoutOrNull(spacing - since) { changes.first { followed.isOver() } }
+        withTimeoutOrNull(ANSWER_SPACING - since) { changes.first { followed.isOver() } }
         changes.combine(isShown) { _, shown -> shown || followed.isOver() }.first { it }
-    }
-
-    private suspend fun sleep(args: LuaValue): LuaValue {
-        val ms = args.asMapOrNull()?.get("ms").asIntOrNull() ?: 0
-        delay(ms.coerceIn(0, SLEEP_MS_MAX).toLong())
-        withTimeoutOrNull(waitMsMax) { isShown.first { it } }
-        return LuaValue.Bool(true)
     }
 
     private fun fail(error: LuaError) {
@@ -554,6 +621,13 @@ class ExtensionSession(
     private companion object {
         const val WAIT_MS_MAX = 5 * 60_000L
         const val FOLLOWS_MAX = 16
-        const val SLEEP_MS_MAX = 60_000
+        val ANSWER_SPACING = 100.milliseconds
+        /**
+         * About what the app itself works to put a new screen up, which the extension causes as
+         * well.
+         */
+        const val DRAWING_S = 0.02
+        const val CALLS_MAX = 256.0
+        const val CALLS_PER_SECOND = 20.0
     }
 }

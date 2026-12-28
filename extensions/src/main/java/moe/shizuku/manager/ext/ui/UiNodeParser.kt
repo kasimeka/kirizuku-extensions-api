@@ -328,6 +328,7 @@ object UiNodeParser {
             id = id,
             window = ListWindow(total = total, offset = offset, loaded = items.size),
             items = items,
+            spacingDp = m["spacing_dp"].asIntOrNull(),
         )
     }
 

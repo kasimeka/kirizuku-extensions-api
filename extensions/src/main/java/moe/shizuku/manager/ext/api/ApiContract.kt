@@ -11,6 +11,8 @@ data class ApiMethod(
     val gate: Gate,
     /** Whether `kiri.follow` takes it. */
     val isFollowed: Boolean = false,
+    /** Answered from memory, so that a screen may ask while it handles an event or draws. */
+    val isInstant: Boolean = false,
     /** Other capabilities that open it. */
     val alternatives: List<Capability> = emptyList(),
     /** What more than one capability means for a call. */
@@ -91,6 +93,7 @@ object ApiContract {
                 },
                 namespace("app", Capability.APP) {
                     declared("status", "opened")
+                    instant("opened")
                     prompted("add", "remove")
                 },
                 namespace("app_log", Capability.LOGCAT) {
@@ -196,11 +199,17 @@ object ApiContract {
                 namespace("notifications", Capability.NOTIFICATIONS) {
                     declared("status", "show", "cancel")
                 },
-                namespace("pins", Capability.PINS) { declared("list", "toggle", "clear") },
+                namespace("pins", Capability.PINS) {
+                    declared("list", "toggle", "clear")
+                    instant("list", "toggle", "clear")
+                },
                 namespace("power", Capability.POWER_ACTIONS) {
                     prompted("reboot", "shutdown", "screen_off")
                 },
-                namespace("prefs", Capability.PREFS) { declared("get", "set", "delete", "keys") },
+                namespace("prefs", Capability.PREFS) {
+                    declared("get", "set", "delete", "keys")
+                    instant("get", "set", "delete", "keys")
+                },
                 namespace("quick_tiles", Capability.QUICKTILES) { declared("list", "set_enabled") },
                 namespace("ringer", Capability.RINGER) {
                     declared("status")
@@ -239,6 +248,7 @@ object ApiContract {
                 },
                 namespace("thermal", Capability.POWER_THERMAL) {
                     declared("telemetry")
+                    followed("telemetry")
                     prompted("set_mode", "set_profile")
                 },
                 namespace("wifi", Capability.WIFI) {
@@ -263,6 +273,13 @@ object ApiContract {
             methods.values
                 .filter { it.isFollowed }
                 .joinToString(prefix = "{ ", postfix = " })") { "[\"${it.path}\"] = true" }
+
+    /**
+     * Why a screen cannot make this call outside `kiri.spawn`, where it would stand still until the
+     * answer.
+     */
+    fun waitError(path: String): String =
+        "kiri.$path waits for its answer, so call it inside kiri.spawn"
 
     private class NamespaceScope(
         private val namespace: String,
@@ -302,6 +319,14 @@ object ApiContract {
                 ApiMethod(namespace, name, capability, ApiMethod.Gate.DECLARED, isFollowed = true)
             if (known < 0) methods += method
             else methods[known] = methods[known].copy(isFollowed = true)
+        }
+
+        /** After one of the others, for functions of theirs. */
+        fun instant(vararg names: String) {
+            for (name in names) {
+                val known = methods.indexOfFirst { it.name == name }
+                methods[known] = methods[known].copy(isInstant = true)
+            }
         }
 
         private fun add(names: Array<out String>, gate: ApiMethod.Gate) {
