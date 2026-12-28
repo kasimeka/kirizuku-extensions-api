@@ -10,10 +10,13 @@ private val STATE_EVENTS = setOf("change", "window", "resume")
 /** Of these the screen can send as many as it likes, or gets another one soon. */
 private val REPLACEABLE_EVENTS = setOf("window", "resume")
 
-/** Who caused an event: what the extension draws can cause some by itself. */
+/**
+ * Who caused an event: what the extension draws, or does in its hooks, can cause some by itself.
+ */
 internal enum class Cause {
     TOUCH,
     LAYOUT,
+    NEWS,
 }
 
 internal data class UiEvent(val value: LuaValue, val cause: Cause) {

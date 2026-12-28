@@ -243,11 +243,11 @@ class ExtensionSession(
     }
 
     /**
-     * What the user did is answered at once. What only the screen's own layout asked for is work
-     * like that of a task, or a list whose rows ask for others would keep the phone busy.
+     * What the user did is answered at once. What the extension can cause by itself is work like
+     * that of a task, or a list whose rows ask for others would keep the phone busy.
      */
     private suspend fun deliver() {
-        if (!synchronized(events) { events.hasTouch }) rest(work, "kiri.ui.rows")
+        if (!synchronized(events) { events.hasTouch }) rest(work, "events of its own")
         val instance = vm ?: return
         val taken = synchronized(events) { events.takeAll() }
         if (taken.isEmpty()) return
@@ -311,7 +311,16 @@ class ExtensionSession(
     fun isPicked(uri: String): Boolean = uri in callContext.pickedUris
 
     fun dispatchResume() {
-        dispatch(LuaValue.map("type" to LuaValue.of("resume")))
+        dispatch(RESUME)
+    }
+
+    /**
+     * After something changed that the extension did not do on this screen, such as what a hook of
+     * its own saved, or the Shizuku service. Coming back to the screen says the same to one that is
+     * not shown.
+     */
+    fun dispatchNews() {
+        if (isShown.value) dispatch(UiEvent(RESUME, Cause.NEWS))
     }
 
     private val handleHostCall =
@@ -700,6 +709,7 @@ class ExtensionSession(
     }
 
     private companion object {
+        val RESUME = LuaValue.map("type" to LuaValue.of("resume"))
         const val WAIT_MS_MAX = 5 * 60_000L
         const val FOLLOWS_MAX = 16
         val ANSWER_SPACING = 100.milliseconds

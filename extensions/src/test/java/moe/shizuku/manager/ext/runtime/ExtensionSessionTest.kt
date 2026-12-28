@@ -632,6 +632,32 @@ class ExtensionSessionTest {
     }
 
     @Test
+    fun `a screen reads again when something else changed, but not without a pause`() {
+        val entry =
+            """
+            return {
+              init = function() return { news = 0 } end,
+              update = function(state, event)
+                if event.type == "resume" then state.news = state.news + 1 end
+                return state
+              end,
+              view = function(state)
+                kiri._core("count")
+                return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = "news " .. state.news }) })
+              end,
+            }
+            """
+        val drawn = timesInASecond(entry) { session, _ -> session.dispatchNews() }
+        assertTrue("$drawn times", drawn in 2..60)
+        val hidden =
+            timesInASecond(entry) { session, _ ->
+                session.setShown(false)
+                session.dispatchNews()
+            }
+        assertTrue("$hidden times while hidden", hidden <= 1)
+    }
+
+    @Test
     fun `the answer to a prompt whose task is gone goes to nobody`() {
         val entry =
             """
