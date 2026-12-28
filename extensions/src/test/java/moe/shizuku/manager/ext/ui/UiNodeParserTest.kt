@@ -10,6 +10,26 @@ import org.junit.Test
 class UiNodeParserTest {
 
     @Test
+    fun `a live log names one that the app draws, and any other is an error on the page`() {
+        assertEquals(
+            UiNode.LiveLog(LiveLogSource.LOGCAT_CAPTURE, query = "boom"),
+            UiNodeParser.parseNode(
+                LuaValue.map(
+                    "type" to LuaValue.of("live_log"),
+                    "source" to LuaValue.of("logcat.capture"),
+                    "query" to LuaValue.of("boom"),
+                )
+            ),
+        )
+        assertEquals(
+            UiNode.Note("There is no log dmesg", error = true),
+            UiNodeParser.parseNode(
+                LuaValue.map("type" to LuaValue.of("live_log"), "source" to LuaValue.of("dmesg"))
+            ),
+        )
+    }
+
+    @Test
     fun `parses screen with top_bar filter_bar display_menu app_row and dialog`() {
         val tree =
             LuaValue.map(

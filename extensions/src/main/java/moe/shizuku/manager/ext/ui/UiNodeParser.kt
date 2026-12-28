@@ -646,6 +646,17 @@ object UiNodeParser {
                     jumpToBottomLabel = m["jump_to_bottom_label"].asStrOrNull(),
                 )
             }
+            "live_log" -> {
+                val source = m["source"].asStrOrNull()
+                LiveLogSource.fromId(source)?.let {
+                    UiNode.LiveLog(
+                        source = it,
+                        query = m["query"].asStrOrNull()?.takeIf(String::isNotEmpty),
+                        emptyText = m["empty_text"].asStrOrNull(),
+                        jumpToCrashLabel = m["jump_to_crash_label"].asStrOrNull(),
+                    )
+                } ?: UiNode.Note("There is no log $source", error = true)
+            }
             "empty" -> UiNode.Empty(m["text"].asStrOrNull().orEmpty())
             "loading" -> UiNode.Loading(m["text"].asStrOrNull())
             "error_card" ->

@@ -1,6 +1,7 @@
 package moe.shizuku.manager.ext.runtime
 
 import java.util.concurrent.Executors
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -129,6 +130,8 @@ class ExtensionSession(
 
     private val isShown = MutableStateFlow(true)
     private val answeredNs = mutableMapOf<String, Long>()
+    /** How long the screen last took to take in an answer, by the call that it was of. */
+    private val rebuildNs = mutableMapOf<String, Long>()
     private var followsOpen = 0
 
     /**
@@ -313,7 +316,9 @@ class ExtensionSession(
                         )
                     },
                 )
+            val resumedNs = System.nanoTime()
             handleStepResult(instance.call("kiri._resume", resumePayload, handleHostCall))
+            if (slice == ApiContract.SLICE) rebuildNs[method] = System.nanoTime() - resumedNs
         }
     }
 
@@ -378,14 +383,15 @@ class ExtensionSession(
     }
 
     /**
-     * Changes that come faster than [ANSWER_SPACING_MS] are answered together, since each answer
+     * Changes that come faster than [answerSpacing] are answered together, since each answer
      * rebuilds the screen; the end waits neither for that nor for the screen.
      */
     private suspend fun awaitNews(seen: Int, followed: Followed, path: String) {
         val changes = followed.changes.count
         changes.first { it != seen }
-        val sinceMs = (System.nanoTime() - (answeredNs[path] ?: 0)) / NS_PER_MS
-        withTimeoutOrNull(ANSWER_SPACING_MS - sinceMs) { changes.first { followed.isOver() } }
+        val since = (System.nanoTime() - (answeredNs[path] ?: 0)).nanoseconds
+        val spacing = answerSpacing((rebuildNs[path] ?: 0).nanoseconds)
+        withTimeoutOrNull(spacing - since) { changes.first { followed.isOver() } }
         changes.combine(isShown) { _, shown -> shown || followed.isOver() }.first { it }
     }
 
@@ -546,10 +552,8 @@ class ExtensionSession(
     }
 
     private companion object {
-        const val ANSWER_SPACING_MS = 100L
         const val WAIT_MS_MAX = 5 * 60_000L
         const val FOLLOWS_MAX = 16
-        const val NS_PER_MS = 1_000_000L
         const val SLEEP_MS_MAX = 60_000
     }
 }

@@ -446,6 +446,9 @@ local ui = {
   code_log = function(props)
     return make_node("code_log", props)
   end,
+  live_log = function(props)
+    return make_node("live_log", props)
+  end,
   empty = function(props)
     return make_node("empty", props)
   end,

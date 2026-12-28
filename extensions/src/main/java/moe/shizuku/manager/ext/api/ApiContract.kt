@@ -94,7 +94,7 @@ object ApiContract {
                     prompted("add", "remove")
                 },
                 namespace("app_log", Capability.LOGCAT) {
-                    declared("entries", "export", "share", "clear")
+                    declared("entries", "json", "export", "share", "clear")
                     prompted("collect")
                 },
                 namespace("appops", Capability.APPOPS) {

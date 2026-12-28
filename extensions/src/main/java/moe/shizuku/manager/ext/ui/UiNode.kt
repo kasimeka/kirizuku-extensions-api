@@ -478,6 +478,26 @@ sealed interface UiNode {
         val showJumpToBottom: Boolean = false,
         val jumpToBottomLabel: String? = null,
     ) : UiNode
+
+    /** A log that the app draws as it grows, which costs the extension nothing. */
+    data class LiveLog(
+        val source: LiveLogSource,
+        val query: String? = null,
+        val emptyText: String? = null,
+        val jumpToCrashLabel: String? = null,
+    ) : UiNode
+}
+
+enum class LiveLogSource {
+    LOGCAT_CAPTURE;
+
+    companion object {
+        fun fromId(raw: String?): LiveLogSource? =
+            when (raw) {
+                "logcat.capture" -> LOGCAT_CAPTURE
+                else -> null
+            }
+    }
 }
 
 enum class UiTextStyle {
