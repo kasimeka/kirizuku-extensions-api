@@ -38,6 +38,7 @@ fn main() {
     println!("cargo::rerun-if-changed=CMakeLists.txt");
     println!("cargo::rerun-if-changed=cshim/kiri_lua_shim.h");
     println!("cargo::rerun-if-changed=cshim/kiri_lua_shim.c");
+    println!("cargo::rerun-if-changed=vendor/lua-5.4.9/src");
 
     let manifest = PathBuf::from(var("CARGO_MANIFEST_DIR"));
     let android = (var("CARGO_CFG_TARGET_OS") == "android").then(|| {

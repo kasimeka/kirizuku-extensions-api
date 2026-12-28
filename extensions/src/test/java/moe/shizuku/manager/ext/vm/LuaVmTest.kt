@@ -48,6 +48,45 @@ class LuaVmTest {
         }
     }
 
+    private fun isStopped(source: String, limits: VmLimits = VmLimits.SCREEN_UI) {
+        LuaVm(limits).use { vm ->
+            assertEquals(LuaResult.Ok(Unit), vm.loadChunk("work.lua", "function work()\n$source\nend"))
+            val result = vm.call("work")
+            assertTrue(
+                "expected BudgetExceeded, got $result",
+                result is LuaResult.Err && result.error is LuaError.BudgetExceeded,
+            )
+        }
+    }
+
+    @Test(timeout = STOPPED_MS_MAX)
+    fun `work that catches the end of its budget is stopped all the same`() {
+        isStopped("while true do pcall(function() while true do end end) end")
+        isStopped("while true do coroutine.resume(coroutine.create(function() while true do end end)) end")
+        isStopped("coroutine.wrap(function() while true do pcall(function() while true do end end) end end)()")
+    }
+
+    @Test(timeout = STOPPED_MS_MAX)
+    fun `a pattern that would match for hours is stopped`() {
+        isStopped("return string.find(string.rep('a', 200), string.rep('.-', 20) .. 'b')")
+        isStopped("return string.find(string.rep('(', 200000), '%b()')")
+        isStopped("local a = string.rep('a', 1000000); return string.find(a, a:sub(1, 500000) .. 'b', 1, true)")
+    }
+
+    @Test(timeout = STOPPED_MS_MAX)
+    fun `large texts made again and again are stopped`() {
+        isStopped("for _ = 1, 100000 do string.rep('x', 4000000) end")
+    }
+
+    @Test
+    fun `a budget is whole again at the next call`() {
+        LuaVm(VmLimits.SCREEN_UI).use { vm ->
+            val _ = vm.loadChunk("next.lua", "function spin() while true do end end function add() return 1 + 1 end")
+            val _ = vm.call("spin")
+            assertEquals(LuaResult.Ok(LuaValue.of(2)), vm.call("add"))
+        }
+    }
+
     @Test
     fun `strips unsafe globals`() {
         LuaVm(VmLimits.HEADLESS).use { vm ->
@@ -120,5 +159,9 @@ class LuaVmTest {
             assertTrue("expected MemoryLimit, got $result", result is LuaResult.Err && result.error is LuaError.MemoryLimit)
             assertEquals(LuaResult.Ok(LuaValue.Str("string")), vm.call("size", LuaValue.of("small")))
         }
+    }
+
+    private companion object {
+        const val STOPPED_MS_MAX = 20_000L
     }
 }

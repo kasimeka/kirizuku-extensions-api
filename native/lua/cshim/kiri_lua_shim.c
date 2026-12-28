@@ -3,6 +3,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "lauxlib.h"
 #include "lua.h"
@@ -16,11 +17,13 @@ struct kiri_vm {
     uint64_t instructions_max;
     uint64_t instructions_used;
     int budget_exceeded;
+    /* What the thread may have used by the end of this call, without what the host's own functions use. */
+    uint64_t cpu_ns_end;
     kiri_host_cb_t host_cb;
     void *host_ctx;
 };
 
-static const char *const BUDGET_ERROR_MSG = "instruction budget exceeded";
+static const char *const BUDGET_ERROR_MSG = "too much work at once";
 static const char *const HOST_DISABLED_MSG = "host calls disabled in this context";
 static const char *const LOADED_REG_KEY = "kiri.loaded";
 static const char *const LOADING_REG_KEY = "kiri.loading";
@@ -83,6 +86,12 @@ static void set_err_cstr(kiri_buf_t *out_err, const char *msg) {
     set_err(out_err, msg, strlen(msg));
 }
 
+static uint64_t cpu_ns(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) != 0) return 0;
+    return (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
+}
+
 static void *kiri_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
     kiri_vm_t *vm = (kiri_vm_t *)ud;
     if (nsize == 0) {
@@ -103,6 +112,7 @@ static void *kiri_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
         if (delta > vm->bytes_max || vm->bytes_used > vm->bytes_max - delta) {
             return NULL;
         }
+        vm->instructions_used += delta / (size_t)KIRI_BYTES_PER_INSTRUCTION;
     }
     void *next = realloc(ptr, nsize);
     if (next == NULL) return NULL;
@@ -125,20 +135,38 @@ static kiri_vm_t *get_vm(lua_State *L) {
     return vm;
 }
 
+static void kiri_hook(lua_State *L, lua_Debug *ar);
+
+/* Raises again at each further instruction: `pcall` and `coroutine.resume` would otherwise let the work go on. */
+static void raise_exceeded(lua_State *L, kiri_vm_t *vm) {
+    vm->budget_exceeded = 1;
+    lua_sethook(L, kiri_hook, LUA_MASKCOUNT, 1);
+    luaL_error(L, "%s", BUDGET_ERROR_MSG);
+}
+
+static void charge(lua_State *L, kiri_vm_t *vm, uint64_t units) {
+    vm->instructions_used += units;
+    if (vm->instructions_max == 0) return;
+    if (vm->budget_exceeded || vm->instructions_used >= vm->instructions_max || cpu_ns() >= vm->cpu_ns_end) {
+        raise_exceeded(L, vm);
+    }
+}
+
 static void kiri_hook(lua_State *L, lua_Debug *ar) {
     (void)ar;
     kiri_vm_t *vm = get_vm(L);
-    if (vm == NULL) return;
-    vm->instructions_used += (uint64_t)KIRI_HOOK_STEP;
-    if (vm->instructions_max > 0 && vm->instructions_used >= vm->instructions_max) {
-        vm->budget_exceeded = 1;
-        luaL_error(L, "%s", BUDGET_ERROR_MSG);
-    }
+    if (vm != NULL) charge(L, vm, (uint64_t)KIRI_HOOK_STEP);
+}
+
+void kiri_charge(lua_State *L, unsigned int units) {
+    kiri_vm_t *vm = get_vm(L);
+    if (vm != NULL) charge(L, vm, units);
 }
 
 static void arm_hook(kiri_vm_t *vm) {
     vm->instructions_used = 0;
     vm->budget_exceeded = 0;
+    vm->cpu_ns_end = cpu_ns() + (uint64_t)KIRI_CPU_MS_MAX * 1000000u;
     if (vm->instructions_max > 0) {
         int step = (vm->instructions_max < (uint64_t)KIRI_HOOK_STEP)
             ? (int)vm->instructions_max
@@ -424,6 +452,7 @@ static int l_host_call(lua_State *L) {
 
     kiri_buf_t res_buf = kiri_buf_empty();
     kiri_buf_t err_buf = kiri_buf_empty();
+    uint64_t called_ns = cpu_ns();
     kiri_status_t st = vm->host_cb(
         vm->host_ctx,
         slice,
@@ -435,6 +464,7 @@ static int l_host_call(lua_State *L) {
         &res_buf,
         &err_buf
     );
+    vm->cpu_ns_end += cpu_ns() - called_ns;
     kiri_buf_free(&args_buf);
 
     if (st != KIRI_OK) {

@@ -71,6 +71,7 @@ val buildHostKirilua = tasks.register("buildHostKirilua") {
     val execOps = objects.newInstance<ExecOpsProvider>().execOps
     inputs.dir(File(rustDir, "lua/src"))
     inputs.dir(File(rustDir, "lua/cshim"))
+    inputs.dir(File(rustDir, "lua/vendor"))
     inputs.file(File(rustDir, "lua/CMakeLists.txt"))
     inputs.file(File(rustDir, "lua/libkirilua.map"))
     outputs.dir(outDir)

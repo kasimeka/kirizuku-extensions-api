@@ -35,6 +35,8 @@ enum {
     KIRI_TLV_NODES_MAX = 262144,
     KIRI_TLV_BYTES_MAX = 8 * 1024 * 1024,
     KIRI_HOOK_STEP = 4096,
+    KIRI_BYTES_PER_INSTRUCTION = 64,
+    KIRI_CPU_MS_MAX = 1000,
 };
 
 typedef struct kiri_buf {
