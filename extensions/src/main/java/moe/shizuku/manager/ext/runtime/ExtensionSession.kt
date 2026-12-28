@@ -65,11 +65,19 @@ sealed interface UiScreenState {
 }
 
 sealed interface UiPickerRequest {
-    data class OpenDocument(val mimeTypes: List<String>) : UiPickerRequest
+    /** Tells one request from the next, since the same can be asked again. */
+    val number: Int
 
-    data class OpenMultipleDocuments(val mimeTypes: List<String>) : UiPickerRequest
+    data class OpenDocument(val mimeTypes: List<String>, override val number: Int) : UiPickerRequest
 
-    data class CreateDocument(val mimeType: String, val suggestedName: String) : UiPickerRequest
+    data class OpenMultipleDocuments(val mimeTypes: List<String>, override val number: Int) :
+        UiPickerRequest
+
+    data class CreateDocument(
+        val mimeType: String,
+        val suggestedName: String,
+        override val number: Int,
+    ) : UiPickerRequest
 }
 
 data class UiPermissionRequest(
@@ -133,6 +141,7 @@ class ExtensionSession(
     private val _pickerRequest = MutableStateFlow<UiPickerRequest?>(null)
     val pickerRequest: StateFlow<UiPickerRequest?> = _pickerRequest.asStateFlow()
     private var pickerAsked: Asked<UiPickerRequest, List<String>>? = null
+    private var pickersAsked = 0
     /** Held until the picker is closed, also when the task that opened it is gone. */
     private val pickerTurn = Mutex()
 
@@ -158,6 +167,8 @@ class ExtensionSession(
      */
     private val work = Allowance.ofWork()
     private val calls = Allowance(unitsMax = CALLS_MAX, unitsPerSecond = CALLS_PER_SECOND)
+    private val hiddenCalls =
+        Allowance(unitsMax = HIDDEN_CALLS_MAX, unitsPerSecond = HIDDEN_CALLS_PER_SECOND)
     private val hostDispatcher = Dispatchers.IO.limitedParallelism(HOST_CALLS_AT_ONCE_MAX)
     private var redraw: Job? = null
     private var wasSlowed = false
@@ -247,7 +258,7 @@ class ExtensionSession(
      * that of a task, or a list whose rows ask for others would keep the phone busy.
      */
     private suspend fun deliver() {
-        if (!synchronized(events) { events.hasTouch }) rest(work, "events of its own")
+        if (!synchronized(events) { events.hasTouch }) rest("events of its own", work::wait)
         val instance = vm ?: return
         val taken = synchronized(events) { events.takeAll() }
         if (taken.isEmpty()) return
@@ -344,10 +355,11 @@ class ExtensionSession(
                 if (viewValue != null && viewValue !is LuaValue.Nil) {
                     _state.value = UiScreenState.Ready(UiNodeParser.parseScreen(viewValue, drawn))
                 }
+                map["jobs"].asArrayOrNull().orEmpty().forEach(::launchJob)
+                // Second, as a task can be cancelled in the very step that it asked something in.
                 map["cancelled"].asArrayOrNull().orEmpty().forEach { id ->
                     id.asIntOrNull()?.let(jobs::remove)?.cancel()
                 }
-                map["jobs"].asArrayOrNull().orEmpty().forEach(::launchJob)
                 if (map["dirty"].asBoolOrNull() == true) drawSoon()
             }
         }
@@ -361,7 +373,7 @@ class ExtensionSession(
         if (redraw?.isActive == true) return
         redraw = scope.launch {
             isShown.first { it }
-            rest(work, "kiri.commit")
+            rest("kiri.commit", work::wait)
             val instance = vm ?: return@launch
             redraw = null
             drawing { handleStepResult(instance.call("kiri._draw", hostCall = handleHostCall)) }
@@ -375,9 +387,9 @@ class ExtensionSession(
     }
 
     /** Several can wait here, and the first to go on may leave nothing for the others. */
-    private suspend fun rest(allowance: Allowance, busyWith: String) {
+    private suspend fun rest(busyWith: String, waitAt: (Duration) -> Duration) {
         while (true) {
-            val wait = allowance.wait(now())
+            val wait = waitAt(now())
             if (wait == Duration.ZERO) return
             if (!wasSlowed) {
                 wasSlowed = true
@@ -387,8 +399,17 @@ class ExtensionSession(
                     ExtensionLogContext(detail = busyWith),
                 )
             }
-            delay(wait)
+            val shown = isShown.value
+            withTimeoutOrNull(wait) { isShown.first { it != shown } }
         }
+    }
+
+    private suspend fun takeCall(busyWith: String) {
+        rest(busyWith) { now ->
+            if (isShown.value) calls.wait(now) else maxOf(calls.wait(now), hiddenCalls.wait(now))
+        }
+        calls.take(now(), 1.0)
+        if (!isShown.value) hiddenCalls.take(now(), 1.0)
     }
 
     private inline fun timed(allowance: Allowance, block: () -> Unit) {
@@ -407,8 +428,7 @@ class ExtensionSession(
         val method = jobMap["method"].asStrOrNull() ?: return
         val args = jobMap["args"] ?: LuaValue.Nil
         jobs[jobId] = scope.launch {
-            rest(calls, "kiri.$method")
-            calls.take(now(), 1.0)
+            takeCall("kiri.$method")
             val outcome =
                 if (slice == CoreFunctions.SLICE && isPickerMethod(method)) {
                     runCatching { awaitPicker(method, args) }
@@ -424,7 +444,7 @@ class ExtensionSession(
                     }
                 }
             ensureActive()
-            rest(work, "kiri.$method")
+            rest("kiri.$method", work::wait)
             if (closed) return@launch
             val instance = vm ?: return@launch
             val _ = jobs.remove(jobId)
@@ -581,26 +601,26 @@ class ExtensionSession(
 
     private suspend fun awaitPicker(method: String, args: LuaValue): LuaValue {
         val m = args.asMapOrNull().orEmpty()
+        pickersAsked += 1
+        val number = pickersAsked
         val req =
             when (method) {
                 "pick_open_document" -> {
                     val mimes =
                         m["mime_types"].asArrayOrNull()?.mapNotNull { it.asStrOrNull() }.orEmpty()
-                    UiPickerRequest.OpenDocument(if (mimes.isEmpty()) listOf("*/*") else mimes)
+                    UiPickerRequest.OpenDocument(mimes.ifEmpty { listOf("*/*") }, number)
                 }
                 "pick_open_multiple" -> {
                     val mimes =
                         m["mime_types"].asArrayOrNull()?.mapNotNull { it.asStrOrNull() }.orEmpty()
-                    UiPickerRequest.OpenMultipleDocuments(
-                        if (mimes.isEmpty()) listOf("*/*") else mimes
-                    )
+                    UiPickerRequest.OpenMultipleDocuments(mimes.ifEmpty { listOf("*/*") }, number)
                 }
                 else -> {
                     val mime =
                         m["mime_type"].asStrOrNull()?.takeIf { it.isNotBlank() }
                             ?: "application/octet-stream"
                     val name = m["suggested_name"].asStrOrNull().orEmpty()
-                    UiPickerRequest.CreateDocument(mime, name)
+                    UiPickerRequest.CreateDocument(mime, name, number)
                 }
             }
         val uris = pickerHandler?.invoke(req) ?: pick(req)
@@ -723,5 +743,8 @@ class ExtensionSession(
         const val HOST_CALLS_AT_ONCE_MAX = 8
         const val CALLS_MAX = 256.0
         const val CALLS_PER_SECOND = 20.0
+        /** Of a page that nobody sees, whose tasks go on in the background. */
+        const val HIDDEN_CALLS_MAX = 64.0
+        const val HIDDEN_CALLS_PER_SECOND = 2.0
     }
 }

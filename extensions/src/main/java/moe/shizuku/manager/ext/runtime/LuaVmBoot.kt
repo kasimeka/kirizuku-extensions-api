@@ -21,6 +21,8 @@ import moe.shizuku.manager.ext.vm.asStrOrNull
  * runtimes.
  */
 internal object LuaVmBoot {
+    const val REQUIRE_SLICE = "_require"
+
     fun hostCall(
         callContext: CallContext,
         capabilities: CapabilityRegistry,
@@ -30,7 +32,7 @@ internal object LuaVmBoot {
         /** For a screen, which stands still while a call outside `kiri.spawn` is made. */
         isScreen: Boolean = false,
     ): (String, String, LuaValue) -> LuaValue = { slice, method, args ->
-        if (slice == "_require" && method == "load") {
+        if (slice == REQUIRE_SLICE && method == "load") {
             val name =
                 args.asStrOrNull() ?: throw IllegalArgumentException("require expects a string")
             val source =

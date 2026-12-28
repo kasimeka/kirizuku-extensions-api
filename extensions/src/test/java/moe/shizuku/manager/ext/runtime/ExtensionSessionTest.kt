@@ -1,6 +1,7 @@
 package moe.shizuku.manager.ext.runtime
 
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -31,6 +32,7 @@ import moe.shizuku.manager.ext.ui.WindowRequest
 import moe.shizuku.manager.ext.vm.LuaValue
 import moe.shizuku.manager.ext.vm.asIntOrNull
 import moe.shizuku.manager.ext.vm.asMapOrNull
+import moe.shizuku.manager.ext.vm.asStrOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -738,6 +740,109 @@ class ExtensionSessionTest {
                     }
                 }
             }
+    }
+
+    @Test
+    fun `a task that ended before its call was made does not make it`() {
+        val asked = ConcurrentLinkedQueue<String>()
+        val answered = CountDownLatch(1)
+        val entry =
+            """
+            return {
+              init = function()
+                kiri.latest("load", function() kiri.read_uri("first") end)
+                kiri.latest("load", function()
+                  kiri.read_uri("second")
+                  kiri.read_uri("third")
+                end)
+                return {}
+              end,
+              view = function() return kiri.ui.screen({}) end,
+            }
+            """
+        val registry =
+            CapabilityRegistry({ _, _, args ->
+                val uri = args.asMapOrNull().orEmpty()["uri"].asStrOrNull().orEmpty()
+                asked += uri
+                if (uri == "third") answered.countDown()
+                LuaValue.Nil
+            })
+        ExtensionSession(manifest(), prelude(), entry.trimIndent(), { null }, registry).use {
+            session ->
+            session.start()
+            assertTrue("not answered", answered.await(5, TimeUnit.SECONDS))
+        }
+        assertEquals(listOf("second", "third"), asked.toList())
+    }
+
+    @Test
+    fun `a file that is asked for twice in a row is asked for twice`() {
+        val entry =
+            """
+            return {
+              init = function()
+                kiri.spawn(function()
+                  local first = kiri.pick_open_document({ "a/a" })
+                  local second = kiri.pick_open_document({ "a/a" })
+                  kiri.commit({ got = tostring(first) .. " " .. tostring(second) })
+                end)
+                return { got = "nothing" }
+              end,
+              view = function(state) return kiri.ui.screen({ top_bar = kiri.ui.top_bar({ title = state.got }) }) end,
+            }
+            """
+        ExtensionSession(
+                manifest(),
+                prelude(),
+                entry.trimIndent(),
+                { null },
+                CapabilityRegistry(noCore),
+            )
+            .use { session ->
+                session.start()
+                runBlocking {
+                    withTimeout(5_000) {
+                        val first = session.pickerRequest.filterNotNull().first()
+                        session.completePicker(listOf("one"))
+                        val _ = session.pickerRequest.filterNotNull().first { it != first }
+                        session.completePicker(listOf("two"))
+                        val _ = session.state.first { title(it) == "one two" }
+                    }
+                }
+            }
+    }
+
+    @Test
+    fun `a page that is not shown calls less often, and goes on once it is shown again`() {
+        val times = AtomicInteger()
+        val entry =
+            """
+            return {
+              init = function()
+                kiri.spawn(function()
+                  while true do kiri.read_uri(1) end
+                end)
+                return {}
+              end,
+              view = function() return kiri.ui.screen({}) end,
+            }
+            """
+        val registry =
+            CapabilityRegistry({ _, _, _ ->
+                val _ = times.incrementAndGet()
+                LuaValue.Nil
+            })
+        ExtensionSession(manifest(), prelude(), entry.trimIndent(), { null }, registry).use {
+            session ->
+            session.setShown(false)
+            session.start()
+            Thread.sleep(1_500)
+            val hidden = times.get()
+            assertTrue("$hidden calls while hidden", hidden in 1..70)
+            session.setShown(true)
+            Thread.sleep(500)
+            assertTrue("${times.get()} calls", times.get() > hidden + 10)
+        }
     }
 
     @Test

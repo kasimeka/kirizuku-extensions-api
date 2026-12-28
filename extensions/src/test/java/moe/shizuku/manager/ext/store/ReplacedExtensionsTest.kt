@@ -1,6 +1,5 @@
 package moe.shizuku.manager.ext.store
 
-import android.content.res.AssetManager
 import java.io.File
 import moe.shizuku.manager.ext.FakeSharedPreferences
 import moe.shizuku.manager.ext.manifest.ExtensionId
@@ -20,18 +19,7 @@ class ReplacedExtensionsTest {
 
     private fun id(name: String) = requireNotNull(ExtensionId.parse(name))
 
-    /**
-     * Android has no public constructor for it. No test here reads an extension that the app
-     * brings.
-     */
-    private val assets: AssetManager =
-        AssetManager::class
-            .java
-            .getDeclaredConstructor()
-            .apply { isAccessible = true }
-            .newInstance()
-
-    private fun store() = ExtensionStore(folder.root, prefs, assets)
+    private fun store() = ExtensionStore(folder.root, prefs, noAssets())
 
     @Test
     fun `nothing moves when nothing is left of the old ones`() {

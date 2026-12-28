@@ -27,9 +27,15 @@ class ExtensionHeadlessRunner(
         arg: LuaValue = LuaValue.Nil,
         moduleLoader: (String) -> String? = { null },
         limits: VmLimits = VmLimits.HEADLESS,
+        /** Before each call that the hook makes to the app. */
+        onHostCall: () -> Unit = {},
     ): LuaResult<LuaValue> {
         val ctx = CallContext(extensionId = manifest.id, granted = manifest.capabilities)
-        val hostCall = LuaVmBoot.hostCall(ctx, capabilities, permissions, moduleLoader)
+        val answer = LuaVmBoot.hostCall(ctx, capabilities, permissions, moduleLoader)
+        val hostCall = { slice: String, method: String, args: LuaValue ->
+            if (slice != LuaVmBoot.REQUIRE_SLICE) onHostCall()
+            answer(slice, method, args)
+        }
         ctx.streams.use {
             LuaVm(limits).use { vm ->
                 LuaVmBoot.boot(vm, manifest, preludeSource, entrySource, hostCall)?.let { error ->

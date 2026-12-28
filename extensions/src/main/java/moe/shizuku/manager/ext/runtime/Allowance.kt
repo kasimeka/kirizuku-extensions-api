@@ -31,5 +31,18 @@ class Allowance(private val unitsMax: Double, private val unitsPerSecond: Double
     companion object {
         /** Seconds of processor time: one second at once, and a tenth of the time from then on. */
         fun ofWork() = Allowance(unitsMax = 1.0, unitsPerSecond = 0.1)
+
+        /**
+         * What a hook takes of [ofWork], when it worked for so long itself and made [hostCalls].
+         */
+        fun hookWork(worked: Duration, hostCalls: Int): Double =
+            worked / 1.seconds + HOOK_S + hostCalls * HOST_CALL_S
+
+        /**
+         * What the phone does to run a hook, and to answer a call, on other threads and in other
+         * apps.
+         */
+        private const val HOOK_S = 0.02
+        private const val HOST_CALL_S = 0.005
     }
 }

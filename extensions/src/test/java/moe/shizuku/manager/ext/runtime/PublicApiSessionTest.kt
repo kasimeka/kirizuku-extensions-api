@@ -268,6 +268,34 @@ class PublicApiSessionTest {
         assertEquals(emptyList<String>(), called)
     }
 
+    @Test
+    fun `each call that a hook makes to the app is counted, and its own modules are not`() {
+        val calls = AtomicInteger()
+        val entry =
+            """
+            local words = require("words")
+            return {
+              switch_is_on = function()
+                for _ = 1, words.times do kiri.read_uri("x") end
+              end,
+            }
+            """
+                .trimIndent()
+        val _ =
+            ExtensionHeadlessRunner(
+                    preludeSource = File("src/main/assets/extensions/_prelude.lua").readText(),
+                    capabilities = CapabilityRegistry({ _, _, _ -> LuaValue.Nil }),
+                )
+                .callHook(
+                    manifest(emptySet()),
+                    entry,
+                    "switch_is_on",
+                    moduleLoader = { "return { times = 3 }" },
+                    onHostCall = { calls.incrementAndGet() },
+                )
+        assertEquals(3, calls.get())
+    }
+
     private companion object {
         const val ANSWER_MS_MAX = 10_000L
     }

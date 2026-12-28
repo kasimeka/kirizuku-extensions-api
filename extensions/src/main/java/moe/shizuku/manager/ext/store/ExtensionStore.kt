@@ -98,6 +98,7 @@ class ExtensionStore(
     )
 
     private val rootDir: File = File(filesDir, EXTENSIONS_DIR)
+    private val swapping = Any()
 
     fun preludeSource(): String =
         assets.open("extensions/_prelude.lua").bufferedReader().use { it.readText() }
@@ -131,6 +132,7 @@ class ExtensionStore(
     }
 
     fun listUser(): List<InstalledExtension> {
+        putBackCutShort()
         val dirs =
             rootDir.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }
                 ?: return emptyList()
@@ -264,9 +266,7 @@ class ExtensionStore(
                     out.parentFile?.mkdirs()
                     out.writeBytes(data)
                 }
-                val dest = File(rootDir, manifest.id.value)
-                dest.deleteRecursively()
-                if (!staging.renameTo(dest)) {
+                if (!swapIn(staging, manifest.id.value)) {
                     staging.deleteRecursively()
                     return@runCatching InstallResult.Err("cannot finalize extension directory")
                 }
@@ -287,6 +287,31 @@ class ExtensionStore(
                 staging.deleteRecursively()
                 InstallResult.Err(e.message ?: "install failed")
             }
+    }
+
+    /** Moves [staging] to the place of [id], or leaves there what was there. */
+    private fun swapIn(staging: File, id: String): Boolean =
+        synchronized(swapping) {
+            val dest = File(rootDir, id)
+            val old = File(rootDir, OLD_PREFIX + id)
+            val isFree =
+                (!old.exists() || old.deleteRecursively()) && (!dest.exists() || dest.renameTo(old))
+            val isIn = isFree && staging.renameTo(dest)
+            if (isIn) old.deleteRecursively() else if (isFree) old.renameTo(dest)
+            isIn
+        }
+
+    /** After a process that died while it was replacing a version. */
+    private fun putBackCutShort() {
+        synchronized(swapping) {
+            rootDir
+                .listFiles { file -> file.name.startsWith(OLD_PREFIX) }
+                .orEmpty()
+                .forEach { old ->
+                    val dest = File(rootDir, old.name.removePrefix(OLD_PREFIX))
+                    if (dest.exists()) old.deleteRecursively() else old.renameTo(dest)
+                }
+        }
     }
 
     fun setEnabled(id: ExtensionId, enabled: Boolean) {
@@ -332,8 +357,13 @@ class ExtensionStore(
             File(rootDir, id.value).exists()
 
     fun uninstall(id: ExtensionId): Boolean {
-        val dir = File(rootDir, id.value)
-        val removed = !dir.exists() || dir.deleteRecursively()
+        val removed =
+            synchronized(swapping) {
+                // The old one first, which would otherwise be put back in the place of the other.
+                listOf(OLD_PREFIX + id.value, id.value)
+                    .map { File(rootDir, it) }
+                    .all { !it.exists() || it.deleteRecursively() }
+            }
         if (removed) {
             prefs.edit {
                 remove(enabledKey(id.value))
@@ -394,6 +424,7 @@ class ExtensionStore(
 
         private const val PREFS_NAME = "lua_extensions"
         private const val EXTENSIONS_DIR = "extensions"
+        private const val OLD_PREFIX = ".old-"
         private const val ARCHIVE_MIB_MAX = 8
         const val ARCHIVE_BYTES_MAX = ARCHIVE_MIB_MAX * 1024 * 1024
         private const val UNPACKED_BYTES_MAX = 16 * 1024 * 1024
