@@ -81,6 +81,14 @@ class LuaVmTest {
         isStopped(
             "coroutine.wrap(function() while true do pcall(function() while true do end end) end end)()"
         )
+        isStopped(
+            """
+            coroutine.wrap(function()
+              local x <close> = setmetatable({}, { __close = function() while true do end end })
+              while true do end
+            end)()
+            """
+        )
     }
 
     @Test(timeout = STOPPED_MS_MAX)
