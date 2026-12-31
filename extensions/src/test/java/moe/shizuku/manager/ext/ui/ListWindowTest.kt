@@ -10,7 +10,9 @@ class ListWindowTest {
 
     @Test
     fun `a list that fits is never asked for again`() {
-        assertNull(ListWindow(total = 40, offset = 0, loaded = 40).requestFor(first = 25, last = 39))
+        assertNull(
+            ListWindow(total = 40, offset = 0, loaded = 40).requestFor(first = 25, last = 39)
+        )
     }
 
     @Test
@@ -25,7 +27,10 @@ class ListWindowTest {
     fun `scrolling near the edge asks for a window centred on what is seen`() {
         val window = ListWindow(total = 9_000, offset = 0, loaded = rowsMax)
         assertNull(window.requestFor(first = 100, last = 112))
-        assertEquals(WindowRequest(offset = 78, limit = rowsMax), window.requestFor(first = 200, last = 212))
+        assertEquals(
+            WindowRequest(offset = 78, limit = rowsMax),
+            window.requestFor(first = 200, last = 212),
+        )
     }
 
     @Test
@@ -33,7 +38,9 @@ class ListWindowTest {
         val total = 9_000
         for (first in 0 until total step 7) {
             val last = minOf(first + 12, total - 1)
-            val asked = ListWindow(total, offset = 0, loaded = 0).requestFor(first, last) ?: error("nothing asked at $first")
+            val asked =
+                ListWindow(total, offset = 0, loaded = 0).requestFor(first, last)
+                    ?: error("nothing asked at $first")
             val answered = ListWindow(total, asked.offset, minOf(asked.limit, total - asked.offset))
             assertNull("row $first asks again", answered.requestFor(first, last))
         }
@@ -50,6 +57,8 @@ class ListWindowTest {
 
     @Test
     fun `a window cannot lie outside its list`() {
-        assertThrows(IllegalArgumentException::class.java) { ListWindow(total = 5, offset = 3, loaded = 3) }
+        assertThrows(IllegalArgumentException::class.java) {
+            ListWindow(total = 5, offset = 3, loaded = 3)
+        }
     }
 }

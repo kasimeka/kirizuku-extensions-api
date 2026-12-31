@@ -13,7 +13,8 @@ sealed interface LuaValue {
     @JvmInline value class Str(val value: String) : LuaValue
 
     class Bytes(val value: ByteArray) : LuaValue {
-        override fun equals(other: Any?): Boolean = other is Bytes && value.contentEquals(other.value)
+        override fun equals(other: Any?): Boolean =
+            other is Bytes && value.contentEquals(other.value)
 
         override fun hashCode(): Int = value.contentHashCode()
 
