@@ -67,7 +67,26 @@ val buildHostKirilua = tasks.register("buildHostKirilua") {
     val rustDir = rootProject.file("native")
     val ndkDir = File(androidComponents.sdkComponents.sdkDirectory.get().asFile, "ndk/${android.ndkVersion}").absolutePath
     val outDir = layout.buildDirectory.dir("host-native")
-    val outSo = outDir.map { it.file("libkirilua.so") }
+    val outLibrary = outDir.map { it.file(System.mapLibraryName("kirilua")) }
+    val isMac = System.getProperty("os.name").startsWith("Mac")
+    val linkFlags =
+        if (isMac) {
+            listOf(
+                "-dynamiclib",
+                "-Wl,-force_load,target/debug/liblua.a",
+                "-Wl,-exported_symbol,_JNI_OnLoad",
+                "-Wl,-dead_strip",
+            )
+        } else {
+            listOf(
+                "-shared",
+                "-Wl,--whole-archive", "target/debug/liblua.a", "-Wl,--no-whole-archive",
+                "-Wl,--undefined=JNI_OnLoad",
+                "-Wl,--version-script=lua/libkirilua.map",
+                "-Wl,--gc-sections", "-Wl,--as-needed",
+                "-lm", "-lc", "-ldl",
+            )
+        }
     val execOps = objects.newInstance<ExecOpsProvider>().execOps
     inputs.dir(File(rustDir, "lua/src"))
     inputs.dir(File(rustDir, "lua/cshim"))
@@ -85,14 +104,7 @@ val buildHostKirilua = tasks.register("buildHostKirilua") {
         }
         execOps.exec {
             workingDir = rustDir
-            commandLine(
-                "clang", "-shared", "-o", outSo.get().asFile.absolutePath,
-                "-Wl,--whole-archive", "target/debug/liblua.a", "-Wl,--no-whole-archive",
-                "-Wl,--undefined=JNI_OnLoad",
-                "-Wl,--version-script=lua/libkirilua.map",
-                "-Wl,--gc-sections", "-Wl,--as-needed",
-                "-lm", "-lc", "-ldl",
-            )
+            commandLine(listOf("clang", "-o", outLibrary.get().asFile.absolutePath) + linkFlags)
         }
     }
 }
