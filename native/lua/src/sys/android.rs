@@ -7,6 +7,9 @@ use core::ptr;
 use jni_sys::{JNI_ERR, JNI_OK, JNI_VERSION_1_6, JNINativeMethod, JavaVM};
 use jni_sys::{JNIEnv, jbyteArray, jclass, jint, jlongArray, jmethodID, jobject, jstring};
 
+/// The strings, bytes and answer of one host call, or its exception with class and message.
+const LOCAL_REFS: jint = 8;
+
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub struct Env(pub *mut JNIEnv);
@@ -142,6 +145,18 @@ impl Env {
             )
         };
         if mid.is_null() { None } else { Some(mid) }
+    }
+
+    /// Runs `work` and lets go of every Java object it made or was given; `None` when there is no room for a frame.
+    pub fn in_local_frame<R>(self, work: impl FnOnce() -> R) -> Option<R> {
+        // SAFETY: `self.0` is valid for this JNI call.
+        if unsafe { ((**self.0).v1_2.PushLocalFrame)(self.0, LOCAL_REFS) } != 0 {
+            return None;
+        }
+        let answer = work();
+        // SAFETY: matches the `PushLocalFrame` call above, and no reference leaves the frame.
+        unsafe { ((**self.0).v1_2.PopLocalFrame)(self.0, ptr::null_mut()) };
+        Some(answer)
     }
 
     /// Calls `bridge.invoke(slice, method, args)` and returns the resulting `byte[]`.

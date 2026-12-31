@@ -59,20 +59,34 @@ unsafe extern "C" fn host_callback(
     let args =
         if args_ptr.is_null() || args_len == 0 { &[] } else { unsafe { slice::from_raw_parts(args_ptr, args_len) } };
 
-    let result = ctx.env.call_bridge_invoke(ctx.bridge, ctx.invoke_id, s, m, args);
-    // SAFETY: `out_err` is valid for the duration of the callback.
-    if unsafe { ctx.env.take_exception_message(&mut *out_err) } {
+    // SAFETY: `out_tlv` and `out_err` are valid and distinct for the duration of the callback.
+    let (out_tlv, out_err) = unsafe { (&mut *out_tlv, &mut *out_err) };
+    ctx.env.in_local_frame(|| ask_bridge(ctx, s, m, args, out_tlv, out_err)).unwrap_or_else(|| {
+        let _ = ctx.env.take_exception_message(out_err);
+        lua_c::kiri_status::KIRI_ERR_RUNTIME
+    })
+}
+
+#[expect(unsafe_code, reason = "writes to a buffer of the C shim")]
+fn ask_bridge(
+    ctx: &BridgeCtx,
+    slice: &[u8],
+    method: &[u8],
+    args: &[u8],
+    out_tlv: &mut lua_c::kiri_buf_t,
+    out_err: &mut lua_c::kiri_buf_t,
+) -> lua_c::kiri_status_t {
+    let result = ctx.env.call_bridge_invoke(ctx.bridge, ctx.invoke_id, slice, method, args);
+    if ctx.env.take_exception_message(out_err) {
         return lua_c::kiri_status::KIRI_ERR_RUNTIME;
     }
     if result.is_null() {
         return lua_c::kiri_status::KIRI_OK;
     }
-    // SAFETY: `out_tlv` is valid for the duration of the callback.
-    if !unsafe { ctx.env.read_bytes(result, &mut *out_tlv) } {
+    if !ctx.env.read_bytes(result, out_tlv) {
         let msg = b"host response exceeded TLV limit";
-        unsafe {
-            let _ = lua_c::kiri_buf_push(out_err, msg.as_ptr().cast(), msg.len());
-        }
+        // SAFETY: `out_err` is a buffer of the shim, and `msg` is readable for its length.
+        let _ = unsafe { lua_c::kiri_buf_push(out_err, msg.as_ptr().cast(), msg.len()) };
         return lua_c::kiri_status::KIRI_ERR_CODEC;
     }
     lua_c::kiri_status::KIRI_OK

@@ -306,6 +306,25 @@ class LuaVmTest {
         }
     }
 
+    /**
+     * More than the heap holds at once, so it is only read to the end when each answer is let go.
+     */
+    @Test
+    fun `the answers of the app are free again before the call to Lua ends`() {
+        val answer = LuaValue.Bytes(ByteArray(1024 * 1024))
+        val answersMax = Runtime.getRuntime().maxMemory() / answer.value.size
+        val limits = VmLimits(bytesMax = 8L * 1024L * 1024L, instructionsMax = Long.MAX_VALUE)
+        LuaVm(limits).use { vm ->
+            val _ =
+                vm.loadChunk(
+                    "read.lua",
+                    "function read(times) for _ = 1, times do kiri._host_call('prefs', 'get') end return times end",
+                )
+            val times = LuaValue.of(answersMax + 100)
+            assertEquals(LuaResult.Ok(times), vm.call("read", times) { _, _, _ -> answer })
+        }
+    }
+
     @Test
     fun `an argument that cannot be sent to Lua fails the call and throws nothing`() {
         LuaVm(VmLimits.SCREEN_UI).use { vm ->
