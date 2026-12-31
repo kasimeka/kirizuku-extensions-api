@@ -695,6 +695,28 @@ void kiri_vm_stats(const kiri_vm_t *vm, kiri_vm_stats_t *out) {
     out->instructions_used = vm->instructions_used;
 }
 
+static int l_text(lua_State *L) {
+    (void)lua_tolstring(L, 1, NULL);
+    return 1;
+}
+
+/* Hands out what the error on top says. Making text of a number allocates: past the memory cap Lua raises, and an
+ * unprotected raise aborts the process. */
+static void set_err_thrown(lua_State *L, kiri_buf_t *out_err, const char *otherwise) {
+    if (lua_type(L, -1) == LUA_TNUMBER) {
+        lua_pushcfunction(L, l_text);
+        lua_insert(L, -2);
+        (void)lua_pcall(L, 1, 1, 0);
+    }
+    if (lua_type(L, -1) != LUA_TSTRING) {
+        set_err_cstr(out_err, otherwise);
+        return;
+    }
+    size_t len = 0;
+    const char *msg = lua_tolstring(L, -1, &len);
+    set_err(out_err, msg, len);
+}
+
 static kiri_status_t status_from_lua(kiri_vm_t *vm, int rc) {
     if (rc == LUA_OK) return KIRI_OK;
     if (vm->budget_exceeded) return KIRI_ERR_BUDGET;
@@ -727,9 +749,7 @@ kiri_status_t kiri_vm_load_chunk(
 
     int rc = luaL_loadbufferx(L, (const char *)src, src_len, chunk_name, "t");
     if (rc != LUA_OK) {
-        size_t elen = 0;
-        const char *emsg = lua_tolstring(L, -1, &elen);
-        set_err(out_err, emsg ? emsg : "syntax error", emsg ? elen : 12);
+        set_err_thrown(L, out_err, "syntax error");
         lua_settop(L, top);
         return status_from_lua(vm, rc);
     }
@@ -740,9 +760,7 @@ kiri_status_t kiri_vm_load_chunk(
     rc = lua_pcall(L, 0, 0, 0);
     lua_sethook(L, NULL, 0, 0);
     if (rc != LUA_OK) {
-        size_t elen = 0;
-        const char *emsg = lua_tolstring(L, -1, &elen);
-        set_err(out_err, emsg ? emsg : "runtime error", emsg ? elen : 13);
+        set_err_thrown(L, out_err, "runtime error");
         lua_settop(L, top);
         return status_from_lua(vm, rc);
     }
@@ -750,15 +768,40 @@ kiri_status_t kiri_vm_load_chunk(
     return KIRI_OK;
 }
 
-/* Calls the function at 1 with the argument that the decoder at 2 holds. It runs under the caller's lua_pcall because
- * decoding allocates: past the memory cap Lua raises, and an unprotected raise aborts the process. */
-static int l_call_with_tlv(lua_State *L) {
-    tlv_dec_state_t *dec = (tlv_dec_state_t *)lua_touserdata(L, 2);
-    lua_settop(L, 1);
-    if (dec->len > 0 && (!tlv_decode_value(L, dec, 0) || dec->pos != dec->len)) {
-        dec->pos = 0;
+/* Pushes the function behind a dotted global name such as "kiri._dispatch". */
+static void push_function(lua_State *L, const char *name, size_t len) {
+    lua_pushglobaltable(L);
+    size_t start = 0;
+    while (start <= len) {
+        size_t dot = start;
+        while (dot < len && name[dot] != '.') dot++;
+        if (dot == start || !lua_istable(L, -1)) luaL_error(L, "function not found");
+        lua_pushlstring(L, name + start, dot - start);
+        lua_rawget(L, -2);
+        lua_remove(L, -2);
+        start = dot + 1;
+    }
+    if (!lua_isfunction(L, -1)) luaL_error(L, "target is not a function");
+}
+
+typedef struct call {
+    const char *fn_name;
+    size_t fn_len;
+    tlv_dec_state_t arg;
+} call_t;
+
+/* Makes the call_t at 1. It runs under the caller's lua_pcall because names and decoding allocate: past the memory cap
+ * Lua raises, and an unprotected raise aborts the process. */
+static int l_call(lua_State *L) {
+    call_t *call = (call_t *)lua_touserdata(L, 1);
+    tlv_dec_state_t *arg = &call->arg;
+    lua_settop(L, 0);
+    if (arg->len > 0 && (!tlv_decode_value(L, arg, 0) || arg->pos != arg->len)) {
+        arg->pos = 0;
         return luaL_error(L, "invalid argument TLV");
     }
+    push_function(L, call->fn_name, call->fn_len);
+    lua_insert(L, 1);
     lua_call(L, lua_gettop(L) - 1, 1);
     return 1;
 }
@@ -778,49 +821,21 @@ kiri_status_t kiri_vm_call(
     lua_State *L = vm->L;
     int top = lua_gettop(L);
 
-    /* Walk dotted global names such as "kiri._dispatch". */
-    lua_pushglobaltable(L);
-    size_t start = 0;
-    while (start <= fn_len) {
-        size_t dot = start;
-        while (dot < fn_len && fn_name[dot] != '.') dot++;
-        size_t seg_len = dot - start;
-        if (seg_len == 0 || !lua_istable(L, -1)) {
-            lua_settop(L, top);
-            set_err_cstr(out_err, "function not found");
-            return KIRI_ERR_RUNTIME;
-        }
-        lua_pushlstring(L, fn_name + start, seg_len);
-        lua_rawget(L, -2);
-        lua_remove(L, -2);
-        if (dot == fn_len) break;
-        start = dot + 1;
-    }
-
-    if (!lua_isfunction(L, -1)) {
-        lua_settop(L, top);
-        set_err_cstr(out_err, "target is not a function");
-        return KIRI_ERR_RUNTIME;
-    }
-
-    tlv_dec_state_t dec = { args_tlv, args_len, 0, 0 };
+    call_t call = { fn_name, fn_len, { args_tlv, args_len, 0, 0 } };
     arm_hook(vm);
     vm->host_cb = host_cb;
     vm->host_ctx = host_ctx;
-    lua_pushcfunction(L, l_call_with_tlv);
-    lua_insert(L, -2);
-    lua_pushlightuserdata(L, &dec);
-    int rc = lua_pcall(L, 2, 1, 0);
+    lua_pushcfunction(L, l_call);
+    lua_pushlightuserdata(L, &call);
+    int rc = lua_pcall(L, 1, 1, 0);
     vm->host_cb = NULL;
     vm->host_ctx = NULL;
     lua_sethook(L, NULL, 0, 0);
 
     if (rc != LUA_OK) {
-        size_t elen = 0;
-        const char *emsg = lua_tolstring(L, -1, &elen);
-        set_err(out_err, emsg ? emsg : "runtime error", emsg ? elen : 13);
+        set_err_thrown(L, out_err, "runtime error");
         lua_settop(L, top);
-        return dec.pos != dec.len && rc != LUA_ERRMEM ? KIRI_ERR_CODEC : status_from_lua(vm, rc);
+        return call.arg.pos != call.arg.len && rc != LUA_ERRMEM ? KIRI_ERR_CODEC : status_from_lua(vm, rc);
     }
 
     if (out_tlv != NULL) {

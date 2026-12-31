@@ -255,6 +255,57 @@ class LuaVmTest {
         }
     }
 
+    /** `fill()` leaves less room than the smallest text takes, and all that it made is kept. */
+    private val filling =
+        """
+        kept = {}
+        for i = 1, 4000 do kept[i] = false end
+        local used = 0
+        local function keep(size)
+          kept[used + 1] = string.rep("x", size) .. used
+          used = used + 1
+        end
+        local function keep_least()
+          kept[used + 1] = "" .. used
+          used = used + 1
+        end
+        function fill()
+          local size = 65536
+          while size > 0 do
+            if not pcall(keep, size) then size = size // 2 end
+          end
+          while pcall(keep_least) do end
+        end
+        """
+            .trimIndent()
+
+    @Test
+    fun `a function looked for in a full memory is an error, not the end of the process`() {
+        LuaVm(VmLimits(bytesMax = 1024L * 1024L, instructionsMax = 100_000_000L)).use { vm ->
+            assertEquals(LuaResult.Ok(Unit), vm.loadChunk("full.lua", filling))
+            assertEquals(LuaResult.Ok(LuaValue.Nil), vm.call("fill"))
+            val result = vm.call("never_defined")
+            assertTrue(
+                "expected MemoryLimit, got $result",
+                result is LuaResult.Err && result.error is LuaError.MemoryLimit,
+            )
+        }
+    }
+
+    @Test
+    fun `an error says what was thrown, a number too`() {
+        LuaVm(VmLimits.HEADLESS).use { vm ->
+            val _ = vm.loadChunk("throw.lua", "function throw(what) error(what, 0) end")
+            fun thrown(what: LuaValue): LuaResult<LuaValue> = vm.call("throw", what)
+            fun error(text: String) = LuaResult.Err(LuaError.RuntimeError(text))
+            assertEquals(error("broken"), thrown(LuaValue.of("broken")))
+            assertEquals(error("3.25"), thrown(LuaValue.of(3.25)))
+            assertEquals(error("runtime error"), thrown(LuaValue.map("a" to LuaValue.of(1))))
+            assertEquals(error("function not found"), vm.call("not.there"))
+            assertEquals(error("target is not a function"), vm.call("not_there", LuaValue.of(1)))
+        }
+    }
+
     @Test
     fun `an argument that cannot be sent to Lua fails the call and throws nothing`() {
         LuaVm(VmLimits.SCREEN_UI).use { vm ->
