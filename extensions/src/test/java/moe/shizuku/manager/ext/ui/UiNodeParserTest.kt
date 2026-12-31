@@ -383,6 +383,130 @@ class UiNodeParserTest {
         assertEquals("remove", screen.drawer?.sections?.single()?.items?.single()?.action?.id)
     }
 
+    private fun slider(value: Double, min: Double, max: Double): UiNode =
+        UiNodeParser.parseNode(
+            LuaValue.map(
+                "type" to LuaValue.of("slider"),
+                "id" to LuaValue.of("s"),
+                "value" to LuaValue.of(value),
+                "min" to LuaValue.of(min),
+                "max" to LuaValue.of(max),
+            )
+        )
+
+    @Test
+    fun `a slider without a range to slide in is an error on the page`() {
+        assertEquals(UiNode.Slider("s", value = 3f, min = 2f, max = 5f), slider(3.0, 2.0, 5.0))
+        val refused = UiNode.Note("slider needs a min below its max", error = true)
+        assertEquals(refused, slider(1.0, 5.0, 2.0))
+        assertEquals(refused, slider(1.0, 0.0, 0.0))
+        assertEquals(refused, slider(1.0, 0.0, Double.NaN))
+        assertEquals(refused, slider(1.0, 0.0, Double.POSITIVE_INFINITY))
+        assertEquals(refused, slider(Double.NaN, 0.0, 1.0))
+    }
+
+    private fun lineIds(vararg ids: String?): List<String> {
+        val lines = ids.map { id ->
+            LuaValue.map(
+                "text" to LuaValue.of("t"),
+                "id" to (id?.let(LuaValue::of) ?: LuaValue.Nil),
+            )
+        }
+        val log =
+            UiNodeParser.parseNode(
+                LuaValue.map("type" to LuaValue.of("code_log"), "lines" to LuaValue.Array(lines))
+            )
+        return (log as UiNode.CodeLog).lines.map { it.id }
+    }
+
+    @Test
+    fun `each line of a log has an id of its own`() {
+        assertEquals(listOf("a", "1", "b"), lineIds("a", null, "b"))
+        for (ids in
+            listOf(lineIds("a", "a", "a"), lineIds("1", null), lineIds("1", "1'", "1", "1"))) {
+            assertEquals("$ids", ids.size, ids.toSet().size)
+        }
+    }
+
+    private fun node(type: String, vararg fields: Pair<String, LuaValue>): LuaValue =
+        LuaValue.map("type" to LuaValue.of(type), *fields)
+
+    private fun list(vararg items: LuaValue): LuaValue =
+        node("list", "items" to LuaValue.array(*items))
+
+    private fun card(child: LuaValue): LuaValue = node("segmented_card", "child" to child)
+
+    private fun column(vararg children: LuaValue): LuaValue =
+        node("column", "children" to LuaValue.array(*children))
+
+    private fun sheetOf(content: LuaValue): UiNode? =
+        UiNodeParser.parseScreen(LuaValue.map("sheet" to LuaValue.map("content" to content)))
+            .sheet
+            ?.content
+
+    private val scrollsTwice = UiNode.Note("a list cannot be inside what scrolls already", true)
+
+    @Test
+    fun `what scrolls inside a list is an error on the page, and the rest of the list stays`() {
+        val text = node("section_title", "text" to LuaValue.of("Title"))
+        val title = UiNode.SectionTitle("Title")
+        val scrolling =
+            listOf(
+                list(text),
+                node("paged_list", "id" to LuaValue.of("rows")),
+                node("code_log"),
+                node("live_log", "source" to LuaValue.of("logcat.capture")),
+            )
+        for (inner in scrolling) {
+            val outer = UiNodeParser.parseNode(list(column(text, card(inner))))
+            assertEquals(
+                listOf(UiNode.Column(listOf(title, UiNode.SegmentedCard(scrollsTwice)))),
+                (outer as UiNode.ListContainer).items,
+            )
+        }
+        val paged =
+            node("paged_list", "id" to LuaValue.of("p"), "items" to LuaValue.array(list(text)))
+        assertEquals(
+            listOf(scrollsTwice),
+            (UiNodeParser.parseNode(paged) as UiNode.PagedList).items,
+        )
+    }
+
+    @Test
+    fun `a sheet scrolls by itself unless its content does`() {
+        val inner = list()
+        val parsed = UiNode.ListContainer(items = emptyList())
+        assertEquals(parsed, sheetOf(inner))
+        assertEquals(UiNode.Column(listOf(parsed)), sheetOf(column(inner)))
+        assertEquals(UiNode.SegmentedCard(scrollsTwice), sheetOf(card(inner)))
+    }
+
+    @Test
+    fun `a card on a page can hold a list`() {
+        assertEquals(
+            UiNode.SegmentedCard(UiNode.ListContainer(items = emptyList())),
+            UiNodeParser.parseNode(card(list())),
+        )
+    }
+
+    @Test
+    fun `only the outer one of two rows scrolls sideways`() {
+        fun row(vararg children: LuaValue) =
+            node(
+                "row",
+                "scrollable" to LuaValue.Bool(true),
+                "children" to LuaValue.array(*children),
+            )
+        val text = node("text", "text" to LuaValue.of("t"), "scrollable" to LuaValue.Bool(true))
+        assertEquals(
+            UiNode.Row(
+                listOf(UiNode.SegmentedCard(UiNode.Row(listOf(UiNode.TextBlock("t"))))),
+                scrollable = true,
+            ),
+            UiNodeParser.parseNode(row(card(row(text)))),
+        )
+    }
+
     private fun viewer(index: Int?, vararg sources: String): UiImageViewer? =
         UiNodeParser.parseScreen(
                 LuaValue.map(

@@ -324,7 +324,7 @@ object UiNodeParser {
         val id = m["id"].asStrOrNull() ?: return UiNode.Note("paged_list needs an id", error = true)
         val items =
             m["items"].asArrayOrNull().orEmpty().take(ListWindow.ROWS_MAX).map {
-                parseNode(it, counter, depth + 1)
+                parseNode(it, counter, depth + 1).insideList()
             }
         val offset = (m["offset"].asIntOrNull() ?: 0).coerceAtLeast(0)
         val total = (m["total"].asIntOrNull() ?: 0).coerceAtLeast(offset + items.size)
@@ -336,6 +336,33 @@ object UiNodeParser {
         )
     }
 
+    private fun parseSlider(m: Map<String, LuaValue>): UiNode {
+        val value = (m["value"].asDoubleOrNull() ?: 0.0).toFloat()
+        val min = (m["min"].asDoubleOrNull() ?: 0.0).toFloat()
+        val max = (m["max"].asDoubleOrNull() ?: 1.0).toFloat()
+        if (!listOf(value, min, max).all(Float::isFinite) || min >= max)
+            return UiNode.Note("slider needs a min below its max", error = true)
+        return UiNode.Slider(
+            id = m["id"].asStrOrNull().orEmpty(),
+            value = value,
+            min = min,
+            max = max,
+            label = m["label"].asStrOrNull(),
+        )
+    }
+
+    /**
+     * The app keys lines by their id, so one that is missing or repeated is made from its place.
+     */
+    private fun distinctIds(ids: List<String?>): List<String> {
+        val given = ids.filterNotNull().toSet()
+        val used = mutableSetOf<String>()
+        return ids.mapIndexed { index, id ->
+            if (id != null && used.add(id)) id
+            else generateSequence(index.toString()) { "$it'" }.first { it !in given }
+        }
+    }
+
     fun parseNode(raw: LuaValue, counter: Counter = Counter(), depth: Int = 0): UiNode {
         if (depth > DEPTH_MAX || !counter.take())
             return UiNode.Note("UI tree limit exceeded", error = true)
@@ -344,7 +371,7 @@ object UiNodeParser {
             "list" ->
                 UiNode.ListContainer(
                     id = m["id"].asStrOrNull(),
-                    items = parseChildren(m["items"], counter, depth),
+                    items = parseChildren(m["items"], counter, depth).map(UiNode::insideList),
                     spacingDp = m["spacing_dp"].asIntOrNull() ?: 12,
                     refreshing = m["refreshing"].asBoolOrNull() == true,
                     onRefreshId = m["on_refresh_id"].asStrOrNull(),
@@ -356,13 +383,17 @@ object UiNodeParser {
                     parseChildren(m["children"], counter, depth),
                     m["spacing_dp"].asIntOrNull() ?: SPACING_DP,
                 )
-            "row" ->
+            "row" -> {
+                val scrollable = m["scrollable"].asBoolOrNull() == true
+                val children = parseChildren(m["children"], counter, depth)
                 UiNode.Row(
-                    children = parseChildren(m["children"], counter, depth),
+                    children =
+                        if (scrollable) children.map(UiNode::insideScrollingRow) else children,
                     spacingDp = m["spacing_dp"].asIntOrNull() ?: SPACING_DP,
-                    scrollable = m["scrollable"].asBoolOrNull() == true,
+                    scrollable = scrollable,
                     imePadding = m["ime_padding"].asBoolOrNull() == true,
                 )
+            }
             "flow_row" ->
                 UiNode.FlowRow(
                     parseChildren(m["children"], counter, depth),
@@ -529,14 +560,7 @@ object UiNodeParser {
                     hint = m["hint"].asStrOrNull().orEmpty(),
                     watchOpen = m["watch_open"].asBoolOrNull() == true,
                 )
-            "slider" ->
-                UiNode.Slider(
-                    id = m["id"].asStrOrNull().orEmpty(),
-                    value = (m["value"].asDoubleOrNull() ?: 0.0).toFloat(),
-                    min = (m["min"].asDoubleOrNull() ?: 0.0).toFloat(),
-                    max = (m["max"].asDoubleOrNull() ?: 1.0).toFloat(),
-                    label = m["label"].asStrOrNull(),
-                )
+            "slider" -> parseSlider(m)
             "progress" ->
                 UiNode.Progress(
                     fraction = m["fraction"].asDoubleOrNull()?.toFloat(),
@@ -623,13 +647,16 @@ object UiNodeParser {
                     fullWidth = m["full_width"].asBoolOrNull() == true,
                 )
             "code_log" -> {
+                val given =
+                    m["lines"].asArrayOrNull().orEmpty().take(LOG_LINES_MAX).map {
+                        it.asMapOrNull()
+                    }
+                val ids = distinctIds(given.map { it?.get("id").asStrOrNull() })
                 val lines =
-                    m["lines"].asArrayOrNull().orEmpty().take(LOG_LINES_MAX).mapIndexedNotNull {
-                        idx,
-                        entry ->
-                        val lm = entry.asMapOrNull() ?: return@mapIndexedNotNull null
+                    given.zip(ids).mapNotNull { (lm, id) ->
+                        if (lm == null) return@mapNotNull null
                         UiLogLine(
-                            id = lm["id"].asStrOrNull() ?: idx.toString(),
+                            id = id,
                             prefix = lm["prefix"].asStrOrNull(),
                             boldTag = lm["bold_tag"].asStrOrNull(),
                             text = lm["text"].asStrOrNull().orEmpty(),
@@ -737,6 +764,6 @@ object UiNodeParser {
         val id = m["id"].asStrOrNull() ?: "sheet"
         val title = m["title"].asStrOrNull().orEmpty()
         val content = m["content"]?.let { parseNode(it, counter, depth + 1) } ?: return null
-        return UiSheet(id = id, title = title, content = content)
+        return UiSheet(id = id, title = title, content = content.insideSheet())
     }
 }
