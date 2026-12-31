@@ -21,6 +21,9 @@ struct kiri_vm {
     uint64_t cpu_ns_end;
     kiri_host_cb_t host_cb;
     void *host_ctx;
+    /* The last answer of the host. Not on the stack of the call, as a raise at the memory cap jumps over its end. */
+    kiri_buf_t host_answer;
+    kiri_buf_t host_error;
 };
 
 static const char *const BUDGET_ERROR_MSG = "too much work at once";
@@ -444,6 +447,11 @@ static int tlv_decode_value(lua_State *L, tlv_dec_state_t *st, uint32_t depth) {
     }
 }
 
+static void free_host_answer(kiri_vm_t *vm) {
+    kiri_buf_free(&vm->host_answer);
+    kiri_buf_free(&vm->host_error);
+}
+
 static int l_host_call(lua_State *L) {
     kiri_vm_t *vm = get_vm(L);
     if (vm == NULL || vm->host_cb == NULL) {
@@ -471,8 +479,7 @@ static int l_host_call(lua_State *L) {
         }
     }
 
-    kiri_buf_t res_buf = kiri_buf_empty();
-    kiri_buf_t err_buf = kiri_buf_empty();
+    free_host_answer(vm);
     uint64_t called_ns = cpu_ns();
     kiri_status_t st = vm->host_cb(
         vm->host_ctx,
@@ -482,8 +489,8 @@ static int l_host_call(lua_State *L) {
         method_len,
         args_buf.data,
         args_buf.len,
-        &res_buf,
-        &err_buf
+        &vm->host_answer,
+        &vm->host_error
     );
     vm->cpu_ns_end += cpu_ns() - called_ns;
     kiri_buf_free(&args_buf);
@@ -491,23 +498,21 @@ static int l_host_call(lua_State *L) {
     if (st != KIRI_OK) {
         lua_pushlstring(
             L,
-            err_buf.len > 0 ? (const char *)err_buf.data : "host call failed",
-            err_buf.len > 0 ? err_buf.len : 16
+            vm->host_error.len > 0 ? (const char *)vm->host_error.data : "host call failed",
+            vm->host_error.len > 0 ? vm->host_error.len : 16
         );
-        kiri_buf_free(&res_buf);
-        kiri_buf_free(&err_buf);
+        free_host_answer(vm);
         return lua_error(L);
     }
-    kiri_buf_free(&err_buf);
 
-    if (res_buf.len == 0) {
-        kiri_buf_free(&res_buf);
+    if (vm->host_answer.len == 0) {
+        free_host_answer(vm);
         lua_pushnil(L);
         return 1;
     }
-    tlv_dec_state_t dec = { res_buf.data, res_buf.len, 0, 0 };
+    tlv_dec_state_t dec = { vm->host_answer.data, vm->host_answer.len, 0, 0 };
     int ok = tlv_decode_value(L, &dec, 0) && (dec.pos == dec.len);
-    kiri_buf_free(&res_buf);
+    free_host_answer(vm);
     if (!ok) {
         return luaL_error(L, "invalid host call response TLV");
     }
@@ -549,8 +554,7 @@ static int l_require(lua_State *L) {
         return luaL_error(L, "failed to encode require name");
     }
 
-    kiri_buf_t src_buf = kiri_buf_empty();
-    kiri_buf_t err_buf = kiri_buf_empty();
+    free_host_answer(vm);
     kiri_status_t st = vm->host_cb(
         vm->host_ctx,
         "_require",
@@ -559,29 +563,25 @@ static int l_require(lua_State *L) {
         4,
         args_buf.data,
         args_buf.len,
-        &src_buf,
-        &err_buf
+        &vm->host_answer,
+        &vm->host_error
     );
     kiri_buf_free(&args_buf);
 
     if (st != KIRI_OK) {
         lua_pushlstring(
             L,
-            err_buf.len > 0 ? (const char *)err_buf.data : "module not found",
-            err_buf.len > 0 ? err_buf.len : 16
+            vm->host_error.len > 0 ? (const char *)vm->host_error.data : "module not found",
+            vm->host_error.len > 0 ? vm->host_error.len : 16
         );
-        kiri_buf_free(&src_buf);
-        kiri_buf_free(&err_buf);
+        free_host_answer(vm);
         return lua_error(L);
     }
-    kiri_buf_free(&err_buf);
 
-    tlv_dec_state_t dec = { src_buf.data, src_buf.len, 0, 0 };
-    if (!tlv_decode_value(L, &dec, 0) || dec.pos != dec.len || lua_type(L, -1) != LUA_TSTRING) {
-        kiri_buf_free(&src_buf);
-        return luaL_error(L, "require loader did not return a string");
-    }
-    kiri_buf_free(&src_buf);
+    tlv_dec_state_t dec = { vm->host_answer.data, vm->host_answer.len, 0, 0 };
+    int ok = tlv_decode_value(L, &dec, 0) && dec.pos == dec.len && lua_type(L, -1) == LUA_TSTRING;
+    free_host_answer(vm);
+    if (!ok) return luaL_error(L, "require loader did not return a string");
 
     size_t code_len = 0;
     const char *code = lua_tolstring(L, -1, &code_len);
@@ -830,6 +830,7 @@ kiri_status_t kiri_vm_call(
     int rc = lua_pcall(L, 1, 1, 0);
     vm->host_cb = NULL;
     vm->host_ctx = NULL;
+    free_host_answer(vm);
     lua_sethook(L, NULL, 0, 0);
 
     if (rc != LUA_OK) {

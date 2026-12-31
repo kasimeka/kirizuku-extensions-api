@@ -260,6 +260,74 @@ mod tests {
         assert!(!out.as_bytes().contains(&(lua_c::kiri_tlv_tag::KIRI_TLV_FALSE as u8)));
     }
 
+    const LARGE_LEN: usize = 256 * 1024;
+
+    /// Answers a text that does not fit in the VM, as an error when `fail` is called.
+    unsafe extern "C" fn large_cb(
+        _ctx: *mut c_void,
+        _slice_ptr: *const core::ffi::c_char,
+        _slice_len: usize,
+        method_ptr: *const core::ffi::c_char,
+        method_len: usize,
+        _args_tlv: *const u8,
+        _args_len: usize,
+        out_tlv: *mut lua_c::kiri_buf_t,
+        out_err: *mut lua_c::kiri_buf_t,
+    ) -> lua_c::kiri_status_t {
+        let text = vec![b'x'; LARGE_LEN];
+        unsafe {
+            if slice::from_raw_parts(method_ptr.cast::<u8>(), method_len) == b"fail" {
+                lua_c::kiri_buf_push(out_err, text.as_ptr().cast(), text.len());
+                return lua_c::kiri_status::KIRI_ERR_RUNTIME;
+            }
+            let tag = lua_c::kiri_tlv_tag::KIRI_TLV_STR as u8;
+            let len = u32::try_from(text.len()).expect("fits").to_le_bytes();
+            lua_c::kiri_buf_push(out_tlv, (&raw const tag).cast(), 1);
+            lua_c::kiri_buf_push(out_tlv, len.as_ptr().cast(), 4);
+            lua_c::kiri_buf_push(out_tlv, text.as_ptr().cast(), text.len());
+        }
+        lua_c::kiri_status::KIRI_OK
+    }
+
+    /// The most memory this process has had at once.
+    fn peak_bytes() -> usize {
+        // SAFETY: `rusage` is plain numbers, which `getrusage` fills in.
+        let peak = unsafe {
+            let mut usage: libc::rusage = core::mem::zeroed();
+            assert_eq!(libc::getrusage(libc::RUSAGE_SELF, &raw mut usage), 0);
+            usage.ru_maxrss
+        };
+        let unit = if cfg!(target_os = "macos") { 1 } else { 1024 };
+        usize::try_from(peak).expect("not negative") * unit
+    }
+
+    /// An answer lost each time would add up to 256 MB in each loop, against a VM of 128 KB.
+    #[test]
+    fn frees_answers_that_do_not_fit() {
+        const CALLS: usize = 1000;
+        for call in ["kiri._host_call, 'echo', 'ping'", "kiri._host_call, 'echo', 'fail'", "require, 'module'"] {
+            let mut vm = Vm::new(128 * 1024, 100_000_000).expect("vm");
+            let mut err = Buf::empty();
+            let src = format!(
+                "function ask()
+                    local refused = 0
+                    for _ = 1, {CALLS} do
+                        if not pcall({call}) then refused = refused + 1 end
+                    end
+                    return refused == {CALLS}
+                end"
+            );
+            assert_eq!(vm.load_chunk(b"ask", src.as_bytes(), &mut err), lua_c::kiri_status::KIRI_OK);
+            let before = peak_bytes();
+            let mut out = Buf::empty();
+            let rc = vm.call(b"ask", &[], Some(large_cb), ptr::null_mut(), &mut out, &mut err);
+            assert_eq!(rc, lua_c::kiri_status::KIRI_OK);
+            assert_eq!(out.as_bytes(), [lua_c::kiri_tlv_tag::KIRI_TLV_TRUE as u8]);
+            let grown = peak_bytes() - before;
+            assert!(grown < CALLS * LARGE_LEN / 4, "{grown} bytes more after {call}");
+        }
+    }
+
     #[test]
     fn dispatches_host_callback() {
         let mut vm = Vm::new(1024 * 1024, 100_000).expect("vm");
