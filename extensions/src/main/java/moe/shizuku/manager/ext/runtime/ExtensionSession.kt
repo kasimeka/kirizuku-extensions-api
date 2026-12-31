@@ -47,6 +47,7 @@ import moe.shizuku.manager.ext.ui.WindowRequest
 import moe.shizuku.manager.ext.ui.backStep
 import moe.shizuku.manager.ext.vm.LuaError
 import moe.shizuku.manager.ext.vm.LuaResult
+import moe.shizuku.manager.ext.vm.LuaTlv
 import moe.shizuku.manager.ext.vm.LuaValue
 import moe.shizuku.manager.ext.vm.LuaVm
 import moe.shizuku.manager.ext.vm.VmLimits
@@ -448,37 +449,46 @@ class ExtensionSession(
             if (closed) return@launch
             val instance = vm ?: return@launch
             val _ = jobs.remove(jobId)
-            val resumePayload =
-                outcome.fold(
-                    onSuccess = { value ->
-                        LuaValue.map(
-                            "id" to LuaValue.of(jobId),
-                            "ok" to LuaValue.Bool(true),
-                            "value" to value,
-                        )
-                    },
-                    onFailure = { error ->
-                        logger.log(
-                            ExtensionLogEvent.HOST_CALL_FAILED,
-                            manifest.id.value,
-                            ExtensionLogContext(
-                                detail = error.message ?: error.javaClass.simpleName,
-                                slice = slice,
-                                method = method,
-                            ),
-                        )
-                        LuaValue.map(
-                            "id" to LuaValue.of(jobId),
-                            "ok" to LuaValue.Bool(false),
-                            "value" to LuaValue.of(error.message ?: error.javaClass.simpleName),
-                        )
-                    },
-                )
+            val resumption = resumption(jobId, slice, method, outcome)
             timed(work) {
                 val _ =
-                    handleStepResult(instance.call("kiri._resume", resumePayload, handleHostCall))
+                    handleStepResult(
+                        instance.callEncoded("kiri._resume", resumption, handleHostCall)
+                    )
             }
         }
+    }
+
+    /** What goes back to the task, encoded here, as an answer can be more than Lua can be sent. */
+    private fun resumption(
+        jobId: Int,
+        slice: String,
+        method: String,
+        outcome: Result<LuaValue>,
+    ): ByteArray {
+        fun encoded(isOk: Boolean, value: LuaValue): ByteArray =
+            LuaTlv.encode(
+                LuaValue.map(
+                    "id" to LuaValue.of(jobId),
+                    "ok" to LuaValue.Bool(isOk),
+                    "value" to value,
+                )
+            )
+        return outcome
+            .mapCatching { encoded(isOk = true, it) }
+            .getOrElse { error ->
+                val detail = (error.message ?: error.javaClass.simpleName).take(ERROR_CHARS_MAX)
+                logger.log(
+                    ExtensionLogEvent.HOST_CALL_FAILED,
+                    manifest.id.value,
+                    ExtensionLogContext(detail = detail, slice = slice, method = method),
+                )
+                if (slice == ApiContract.SLICE && error is LuaTlv.CodecException) {
+                    encoded(isOk = true, ApiResult.error(ApiErrorCode.TOO_LARGE, detail))
+                } else {
+                    encoded(isOk = false, LuaValue.of(detail))
+                }
+            }
     }
 
     private suspend fun callApi(path: String, args: LuaValue, follow: LuaValue?): LuaValue {
@@ -731,6 +741,8 @@ class ExtensionSession(
     private companion object {
         val RESUME = LuaValue.map("type" to LuaValue.of("resume"))
         const val WAIT_MS_MAX = 5 * 60_000L
+        /** An error can quote what the extension passed, which is as long as it likes. */
+        const val ERROR_CHARS_MAX = 4_096
         const val FOLLOWS_MAX = 16
         val ANSWER_SPACING = 100.milliseconds
         /**

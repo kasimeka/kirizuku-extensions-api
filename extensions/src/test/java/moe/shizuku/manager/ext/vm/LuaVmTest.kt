@@ -256,6 +256,18 @@ class LuaVmTest {
     }
 
     @Test
+    fun `an argument that cannot be sent to Lua fails the call and throws nothing`() {
+        LuaVm(VmLimits.SCREEN_UI).use { vm ->
+            val _ = vm.loadChunk("size.lua", "function size(arg) return type(arg) end")
+            val result = vm.call("size", LuaValue.of("x".repeat(LuaTlv.BYTES_MAX + 1)))
+            assertTrue(
+                "expected CodecError, got $result",
+                result is LuaResult.Err && result.error is LuaError.CodecError,
+            )
+        }
+    }
+
+    @Test
     fun `an argument past the memory cap fails the call and leaves the VM usable`() {
         LuaVm(VmLimits(bytesMax = 256L * 1024L, instructionsMax = 50_000L)).use { vm ->
             assertTrue(

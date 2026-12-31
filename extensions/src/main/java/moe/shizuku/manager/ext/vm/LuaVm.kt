@@ -48,7 +48,8 @@ sealed interface LuaResult<out T> {
 }
 
 /**
- * Sandboxed Lua 5.4.9 VM instance. Not thread-safe: confine each instance to one thread or coroutine dispatcher.
+ * Sandboxed Lua 5.4.9 VM instance. Not thread-safe: confine each instance to one thread or
+ * coroutine dispatcher.
  */
 class LuaVm(limits: VmLimits) : AutoCloseable {
     private var handle: Long = NativeLuaVm.nativeCreate(limits.bytesMax, limits.instructionsMax)
@@ -59,7 +60,8 @@ class LuaVm(limits: VmLimits) : AutoCloseable {
 
     fun loadChunk(name: String, source: String): LuaResult<Unit> {
         checkOpen()
-        val framed = NativeLuaVm.nativeLoadChunk(handle, name, source.toByteArray(StandardCharsets.UTF_8))
+        val framed =
+            NativeLuaVm.nativeLoadChunk(handle, name, source.toByteArray(StandardCharsets.UTF_8))
         return if (framed == null) {
             LuaResult.Ok(Unit)
         } else if (framed.isEmpty()) {
@@ -76,18 +78,31 @@ class LuaVm(limits: VmLimits) : AutoCloseable {
         arg: LuaValue? = null,
         hostCall: ((slice: String, method: String, args: LuaValue) -> LuaValue)? = null,
     ): LuaResult<LuaValue> {
+        val argsTlv =
+            try {
+                if (arg == null) ByteArray(0) else LuaTlv.encode(arg)
+            } catch (e: LuaTlv.CodecException) {
+                return LuaResult.Err(LuaError.CodecError(e.message ?: "invalid argument TLV"))
+            }
+        return callEncoded(functionName, argsTlv, hostCall)
+    }
+
+    /** [call] with an argument that [LuaTlv] encoded already. */
+    internal fun callEncoded(
+        functionName: String,
+        argsTlv: ByteArray,
+        hostCall: ((slice: String, method: String, args: LuaValue) -> LuaValue)?,
+    ): LuaResult<LuaValue> {
         checkOpen()
-        val argsTlv = if (arg == null) ByteArray(0) else LuaTlv.encode(arg)
-        val bridge =
-            hostCall?.let { callback ->
-                object : HostBridge {
-                    override fun invoke(slice: String, method: String, argsTlv: ByteArray): ByteArray {
-                        val decoded = LuaTlv.decode(argsTlv)
-                        val result = callback(slice, method, decoded)
-                        return LuaTlv.encode(result)
-                    }
+        val bridge = hostCall?.let { callback ->
+            object : HostBridge {
+                override fun invoke(slice: String, method: String, argsTlv: ByteArray): ByteArray {
+                    val decoded = LuaTlv.decode(argsTlv)
+                    val result = callback(slice, method, decoded)
+                    return LuaTlv.encode(result)
                 }
             }
+        }
         val framed = NativeLuaVm.nativeCall(handle, functionName, argsTlv, bridge)
         if (framed.isEmpty()) {
             return LuaResult.Err(LuaError.RuntimeError("empty native response"))
@@ -95,16 +110,17 @@ class LuaVm(limits: VmLimits) : AutoCloseable {
         val status = framed[0].toInt() and BYTE_MASK
         val payload = framed.copyOfRange(1, framed.size)
         return if (status == STATUS_OK) {
-            runCatching { LuaTlv.decode(payload) }.fold(
-                onSuccess = { LuaResult.Ok(it) },
-                onFailure = { e ->
-                    if (e is LuaTlv.CodecException) {
-                        LuaResult.Err(LuaError.CodecError(e.message ?: "invalid return TLV"))
-                    } else {
-                        throw e
-                    }
-                },
-            )
+            runCatching { LuaTlv.decode(payload) }
+                .fold(
+                    onSuccess = { LuaResult.Ok(it) },
+                    onFailure = { e ->
+                        if (e is LuaTlv.CodecException) {
+                            LuaResult.Err(LuaError.CodecError(e.message ?: "invalid return TLV"))
+                        } else {
+                            throw e
+                        }
+                    },
+                )
         } else {
             val msg = String(payload, StandardCharsets.UTF_8)
             LuaResult.Err(errorFromStatus(status, msg))
