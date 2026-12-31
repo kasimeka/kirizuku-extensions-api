@@ -52,21 +52,23 @@ class ExtensionHeadlessRunner(
                         LuaValue.map("name" to LuaValue.of(hookName), "arg" to arg),
                         hostCall,
                     )
-                if (result is LuaResult.Err) {
-                    val event =
-                        if (result.error is LuaError.BudgetExceeded) {
-                            ExtensionLogEvent.BUDGET_EXCEEDED
-                        } else {
-                            ExtensionLogEvent.HOOK_FAILED
-                        }
-                    logger.log(
-                        event,
-                        manifest.id.value,
-                        ExtensionLogContext(detail = result.error.message, hook = hookName),
-                    )
-                }
+                if (result is LuaResult.Err) logFailure(manifest, hookName, result.error)
                 return result
             }
         }
+    }
+
+    private fun logFailure(manifest: ExtensionManifest, hookName: String, error: LuaError) {
+        val event =
+            if (error is LuaError.BudgetExceeded) {
+                ExtensionLogEvent.BUDGET_EXCEEDED
+            } else {
+                ExtensionLogEvent.HOOK_FAILED
+            }
+        logger.log(
+            event,
+            manifest.id.value,
+            ExtensionLogContext(detail = error.message, hook = hookName),
+        )
     }
 }
