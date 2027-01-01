@@ -220,7 +220,7 @@ data class Capability(
                     "files",
                     RiskLevel.HIGH,
                     "Privileged files",
-                    "Read, write, and manage files as shell",
+                    "Read, write, and manage files through Shizuku",
                 )
             )
         val FILES_READ =
@@ -292,7 +292,7 @@ data class Capability(
                     "shell",
                     RiskLevel.HIGH,
                     "Raw shell",
-                    "Run arbitrary commands as the Shizuku shell user",
+                    "Run any command through Shizuku",
                 )
             )
         val PREFS =
