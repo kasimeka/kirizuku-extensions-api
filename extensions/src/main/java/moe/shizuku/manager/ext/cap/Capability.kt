@@ -277,6 +277,33 @@ data class Capability(
                     "Open and change system files and every app's private files, which is as much as root itself",
                 )
             )
+        val FILES_PROFILES =
+            register(
+                Capability(
+                    "files.profiles",
+                    RiskLevel.HIGH,
+                    "Files of the work profile",
+                    "Open and change the files of the work profile and of other users of the phone",
+                )
+            )
+        val PROFILES_MANAGE =
+            register(
+                Capability(
+                    "profiles.manage",
+                    RiskLevel.HIGH,
+                    "Manage work profiles",
+                    "Create, pause and delete work profiles, and add or remove the apps in them",
+                )
+            )
+        val PROFILES_CROSSING =
+            register(
+                Capability(
+                    "profiles.crossing",
+                    RiskLevel.HIGH,
+                    "Share with the work profile",
+                    "Let personal apps pick work files and photos, and work apps share to personal ones",
+                )
+            )
         val INSTALLER =
             register(
                 Capability(

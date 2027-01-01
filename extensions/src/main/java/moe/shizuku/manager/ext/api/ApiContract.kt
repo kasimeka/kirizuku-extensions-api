@@ -141,7 +141,7 @@ object ApiContract {
                     followed("found")
                     followed("found_paths")
                     byArguments(
-                        listOf(Capability.FILES_ROOT),
+                        listOf(Capability.FILES_ROOT, Capability.FILES_PROFILES),
                         ApiMethod.Gate.PROMPTED,
                         "list",
                         "names",
@@ -160,7 +160,7 @@ object ApiContract {
                     declared("resolve", "cancel")
                     followed("job")
                     byArguments(
-                        listOf(Capability.FILES_ROOT),
+                        listOf(Capability.FILES_ROOT, Capability.FILES_PROFILES),
                         ApiMethod.Gate.PROMPTED,
                         "mkdir",
                         "create_file",
@@ -239,6 +239,15 @@ object ApiContract {
                 namespace("prefs", Capability.PREFS) {
                     declared("get", "set", "delete", "keys")
                     instant("get", "set", "delete", "keys")
+                },
+                namespace("profiles", Capability.PROFILES_MANAGE) {
+                    declaredByAny(listOf(Capability.PROFILES_CROSSING), "list")
+                    declared("open_settings")
+                    prompted("create", "set_paused", "add_app", "remove_app", "delete")
+                },
+                namespace("profiles", Capability.PROFILES_CROSSING) {
+                    declared("crossings")
+                    prompted("set_crossing")
                 },
                 namespace("quick_tiles", Capability.QUICKTILES) { declared("list", "set_enabled") },
                 namespace("ringer", Capability.RINGER) {
