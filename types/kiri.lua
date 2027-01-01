@@ -2059,8 +2059,8 @@ function apps.restore(args) end
 --- `done` nor `failed`. `denied` is the answer when none is left. It needs this extension's screen to be open: from a
 --- hook, show a notification that opens it.
 ---
---- Android 17 lets only root uninstall a system app: with Shizuku started over adb it is in `failed`, and `set_frozen`
---- with `how = "disable"` comes closest.
+--- When Android refuses an app, it is in `failed`, and `set_frozen` with `how = "disable"` comes closest. When it refuses
+--- all of them, the error's `message` has Android's reason.
 --- Needs `apps.manage` or `apps.manage_kirizuku`.
 ---@param args KiriUninstallArgs
 ---@return KiriOk<KiriAppsChanged> | KiriErr
@@ -2370,12 +2370,14 @@ function installer.take_inbox() end
 ---@return KiriOk<KiriPackageFiles> | KiriErr
 function installer.stage(args) end
 
+--- Before the user allows `installer`, only what `stage` or `take_inbox` gave; anything else is `denied`.
 --- Needs `installer`.
 ---@param args KiriPathArgs
 ---@return KiriOk<KiriPackageDetails> | KiriErr
 function installer.inspect(args) end
 
---- Needs `installer`, and asks the user.
+--- Needs `installer`, and asks the user. From a screen it ends a Stop and Harakiri, like Start on Home, so call it
+--- for a tap of the user only. From a hook it does nothing while Shizuku is stopped that way.
 ---@return KiriOk<nil> | KiriErr
 function installer.start_server() end
 
@@ -2821,7 +2823,8 @@ function shortcuts.status() end
 --- Runs the `on_shortcut` hook for each of `events`, and for nothing else that is pressed, with or without a screen of
 --- this extension. An event is two buttons pressed together. It replaces what this extension listened for before. The
 --- buttons keep what they do, but until `clear` the phone's own screenshot on power and volume down only runs when they
---- are held for 3 seconds. The manifest needs `hooks.on_shortcut`.
+--- are held for 3 seconds. The manifest needs `hooks.on_shortcut`. It lasts for as long as the user allows it, so a
+--- permission for one time only is `denied`.
 --- Needs `shortcuts`, and asks the user.
 ---@param args { events: KiriShortcutEvent[] }
 ---@return KiriOk<nil> | KiriErr
