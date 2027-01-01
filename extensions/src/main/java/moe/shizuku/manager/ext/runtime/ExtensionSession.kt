@@ -501,17 +501,29 @@ class ExtensionSession(
             } catch (e: ApiException) {
                 return ApiResult.error(e)
             }
+        // Read before the answers are, which then hold for this level at least.
+        val level = serverLevel()
         val refused = asked.firstOrNull { !isAllowed(it, path) }
         if (refused != null) {
             return ApiResult.error(ApiErrorCode.DENIED, "permission denied: ${refused.label}")
         }
-        val followed = if (follow == null) null else capabilities.followed(callContext, path, args)
-        return if (followed == null) {
-            withContext(hostDispatcher) { capabilities.invokeApi(callContext, path, args) }
-        } else {
-            answerAfter(follow.asIntOrNull(), followed, path, args)
+        val invoke: suspend () -> LuaValue = {
+            withContext(hostDispatcher) {
+                // The call waited for its turn, and a server with more power may have come meanwhile.
+                if (asked.isNotEmpty() && serverLevel() > level) {
+                    ApiResult.error(ApiErrorCode.DENIED, "Shizuku runs as root since this was allowed")
+                } else {
+                    capabilities.invokeApi(callContext, path, args)
+                }
+            }
         }
+        val followed = if (follow == null) null else capabilities.followed(callContext, path, args)
+        return if (followed == null) invoke()
+        else answerAfter(follow.asIntOrNull(), followed, path, invoke)
     }
+
+    private fun serverLevel(): PermissionLevel =
+        permissions?.serverLevel?.invoke() ?: PermissionLevel.ADB
 
     /** By an earlier answer of the user, or by the one they give now. */
     private suspend fun isAllowed(capability: Capability, path: String): Boolean {
@@ -529,7 +541,7 @@ class ExtensionSession(
         seen: Int?,
         followed: Followed,
         path: String,
-        args: LuaValue,
+        invoke: suspend () -> LuaValue,
     ): LuaValue {
         if (seen != null) {
             if (followsOpen >= FOLLOWS_MAX) {
@@ -558,7 +570,7 @@ class ExtensionSession(
                 is Followed.Changing -> followed.changes.count.value to followed.isOver()
                 is Followed.Reading -> 0 to false
             }
-        val answer = withContext(hostDispatcher) { capabilities.invokeApi(callContext, path, args) }
+        val answer = invoke()
         answeredNs[path] = System.nanoTime()
         val fields = answer.asMapOrNull().orEmpty()
         return if (isOver) answer else LuaValue.MapVal(fields + ("seen" to LuaValue.of(now)))
@@ -676,7 +688,7 @@ class ExtensionSession(
 
     private suspend fun prompt(required: Capability, method: String): Boolean {
         permissionsAsked += 1
-        val level = permissions?.serverLevel?.invoke() ?: PermissionLevel.ADB
+        val level = serverLevel()
         val req =
             UiPermissionRequest(
                 manifest.id,
@@ -708,8 +720,7 @@ class ExtensionSession(
             }
         permissions?.record(manifest.id, required, grant, level)
         // A yes to ADB must not reach a root server that came while the question was open.
-        val levelNow = permissions?.serverLevel?.invoke() ?: level
-        if (grant == ExtensionGrant.Denied || levelNow > level) {
+        if (grant == ExtensionGrant.Denied || serverLevel() > level) {
             logger.log(
                 ExtensionLogEvent.PERMISSION_DENIED,
                 manifest.id.value,

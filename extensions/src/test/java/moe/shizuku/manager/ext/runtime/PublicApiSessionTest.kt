@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import moe.shizuku.manager.ext.FakeSharedPreferences
 import moe.shizuku.manager.ext.api.ApiNamespace
 import moe.shizuku.manager.ext.api.ApiNeeds
 import moe.shizuku.manager.ext.api.Changes
@@ -17,6 +18,8 @@ import moe.shizuku.manager.ext.api.lua
 import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.cap.CapabilityRegistry
 import moe.shizuku.manager.ext.cap.ExtensionGrant
+import moe.shizuku.manager.ext.cap.ExtensionPermissions
+import moe.shizuku.manager.ext.cap.PermissionLevel
 import moe.shizuku.manager.ext.manifest.ExtensionHooks
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ExtensionManifest
@@ -90,6 +93,7 @@ class PublicApiSessionTest {
         body: String,
         capabilities: Set<Capability> = setOf(Capability.FILES_READ, Capability.FILES_WRITE),
         grant: ExtensionGrant = ExtensionGrant.Once,
+        permissions: ExtensionPermissions? = null,
     ): String {
         val entry =
             """
@@ -122,6 +126,7 @@ class PublicApiSessionTest {
                     asked += it.capability
                     grant
                 },
+                permissions = permissions,
             )
         return session.use {
             it.start()
@@ -236,6 +241,25 @@ class PublicApiSessionTest {
             assertTrue(answer, "'${declared.id}'" !in answer)
         }
         assertEquals(emptyList<Capability>(), asked)
+        assertEquals(emptyList<String>(), called)
+    }
+
+    @Test
+    fun `a yes to ADB does not reach a root server that comes before the call's turn`() {
+        val levels = ArrayDeque(listOf(PermissionLevel.ADB, PermissionLevel.ADB))
+        val permissions =
+            ExtensionPermissions(
+                FakeSharedPreferences(),
+                { levels.removeFirstOrNull() ?: PermissionLevel.ROOT },
+            ) {
+                0
+            }
+        val id = manifest(emptySet()).id
+        permissions.record(id, Capability.APPS_MANAGE, ExtensionGrant.Permanent, PermissionLevel.ADB)
+
+        val body = """return kiri.apps.set_frozen({ apps = { "a" } }).error.code"""
+        val answer = run(body, setOf(Capability.APPS_MANAGE), permissions = permissions)
+        assertEquals("denied", answer)
         assertEquals(emptyList<String>(), called)
     }
 
