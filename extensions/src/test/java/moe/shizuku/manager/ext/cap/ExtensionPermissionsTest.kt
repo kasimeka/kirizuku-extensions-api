@@ -291,14 +291,8 @@ class ExtensionPermissionsTest {
         assertEquals(setOf("set_size", "set_density") to 2, callTwiceAtOnce(ExtensionGrant.Once))
     }
 
-    @Test
-    fun `on_server_changed enforces runtime grants in headless runner`() {
-        val prefs = FakeSharedPreferences()
-        val perms = ExtensionPermissions(prefs) { 1_000L }
-        val calls = mutableListOf<String>()
-        val registry = displayRegistry { name -> calls.add(name) }
-        val manifest =
-            (ManifestLoader.load(
+    private val bootMod =
+        (ManifestLoader.load(
                     """
                     return {
                       id = "boot_mod",
@@ -313,17 +307,53 @@ class ExtensionPermissionsTest {
                         .trimIndent()
                 ) as ManifestResult.Ok)
                 .manifest
+
+    private val bootEntry =
+        """
+        return {
+          on_server_changed = function(info)
+            kiri.display.set_density({ density = info.uid })
+          end,
+        }
+        """
+            .trimIndent()
+
+    @Test
+    fun `a hook that was allowed over ADB does nothing on a root server that comes meanwhile`() {
+        val levels = ArrayDeque(listOf(PermissionLevel.ADB))
+        val perms =
+            ExtensionPermissions(
+                FakeSharedPreferences(),
+                { levels.removeFirstOrNull() ?: PermissionLevel.ROOT },
+            ) {
+                1_000
+            }
+        perms.record(
+            bootMod.id,
+            Capability.DISPLAY,
+            ExtensionGrant.Permanent,
+            PermissionLevel.ADB,
+        )
+        val calls = mutableListOf<String>()
+        val prelude = File("src/main/assets/extensions/_prelude.lua").readText()
+        val runner =
+            ExtensionHeadlessRunner(prelude, displayRegistry { name -> calls.add(name) }, perms)
+        val payload = LuaValue.map("uid" to LuaValue.of(0))
+        val result = runner.callHook(bootMod, bootEntry, "on_server_changed", payload)
+        assertTrue("a refusal is an answer: $result", result is LuaResult.Ok)
+        assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test
+    fun `on_server_changed enforces runtime grants in headless runner`() {
+        val prefs = FakeSharedPreferences()
+        val perms = ExtensionPermissions(prefs) { 1_000L }
+        val calls = mutableListOf<String>()
+        val registry = displayRegistry { name -> calls.add(name) }
+        val manifest = bootMod
+        val entry = bootEntry
         assertFalse(manifest.hasUi)
         assertEquals(setOf(ServerEvent.STARTED), manifest.hooks.onServerChanged)
-        val entry =
-            """
-            return {
-              on_server_changed = function(info)
-                kiri.display.set_density({ density = info.uid })
-              end,
-            }
-            """
-                .trimIndent()
         val prelude = File("src/main/assets/extensions/_prelude.lua").readText()
         val runner = ExtensionHeadlessRunner(prelude, registry, perms)
         val payload = LuaValue.map("uid" to LuaValue.of(2000), "sdk" to LuaValue.of(36))

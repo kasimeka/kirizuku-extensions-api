@@ -9,6 +9,7 @@ import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.cap.CapabilityRegistry
 import moe.shizuku.manager.ext.cap.CoreFunctions
 import moe.shizuku.manager.ext.cap.ExtensionPermissions
+import moe.shizuku.manager.ext.cap.PermissionLevel
 import moe.shizuku.manager.ext.manifest.ExtensionManifest
 import moe.shizuku.manager.ext.vm.LuaError
 import moe.shizuku.manager.ext.vm.LuaResult
@@ -41,9 +42,12 @@ internal object LuaVmBoot {
         } else if (isScreen && isWaiting(slice, method)) {
             throw IllegalStateException(ApiContract.waitError(method))
         } else if (slice == ApiContract.SLICE) {
-            val refusal = refusal(capabilities, callContext, permissions, method, args)
+            // Read before the answers are, which then hold for this level at least.
+            val level = permissions?.serverLevel?.invoke() ?: PermissionLevel.ADB
+            val context = callContext.copy(level = level)
+            val refusal = refusal(capabilities, context, permissions, method, args)
             when (refusal) {
-                null -> capabilities.invokeApi(callContext, method, args)
+                null -> capabilities.invokeApi(context, method, args)
                 else ->
                     ApiResult.error(
                         refusal.code,
@@ -56,6 +60,9 @@ internal object LuaVmBoot {
             throw SecurityException("unknown slice: $slice")
         }
     }
+
+    /** A server with more power came between the answer and the call. */
+    const val ROOT_SINCE = "Shizuku runs as root since this was allowed"
 
     private val CORE_WAITS = setOf("read_uri", "write_uri", "open_uri", "read_stream")
 
@@ -76,10 +83,18 @@ internal object LuaVmBoot {
         args: LuaValue,
     ): ApiException? =
         try {
-            capabilities
-                .prompts(callContext, method, args)
-                .firstOrNull { permissions?.check(callContext.extensionId, it) == false }
-                ?.let(::Unasked)
+            val asked = capabilities.prompts(callContext, method, args)
+            val level = callContext.level
+            val unasked =
+                asked.firstOrNull {
+                    permissions?.check(callContext.extensionId, it, level) == false
+                }
+            when {
+                unasked != null -> Unasked(unasked)
+                asked.isNotEmpty() && permissions != null && permissions.serverLevel() > level ->
+                    ApiException(ApiErrorCode.DENIED, ROOT_SINCE)
+                else -> null
+            }
         } catch (e: ApiException) {
             e
         }

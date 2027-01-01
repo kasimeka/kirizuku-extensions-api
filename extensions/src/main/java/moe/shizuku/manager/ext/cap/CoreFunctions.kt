@@ -14,6 +14,8 @@ data class CallContext(
     val lists: KeptLists = KeptLists(),
     /** False for a hook: nobody need be there who asked for what it does. */
     val hasScreen: Boolean = true,
+    /** What the user allowed the call for, which a server with more power must not do. */
+    val level: PermissionLevel = PermissionLevel.ADB,
 )
 
 /** What stands behind the functions directly on `kiri`, which need no capability. */

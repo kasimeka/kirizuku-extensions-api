@@ -512,12 +512,9 @@ class ExtensionSession(
                 // The call waited for its turn, and a server with more power may have come
                 // meanwhile.
                 if (asked.isNotEmpty() && serverLevel() > level) {
-                    ApiResult.error(
-                        ApiErrorCode.DENIED,
-                        "Shizuku runs as root since this was allowed",
-                    )
+                    ApiResult.error(ApiErrorCode.DENIED, LuaVmBoot.ROOT_SINCE)
                 } else {
-                    capabilities.invokeApi(callContext, path, args)
+                    capabilities.invokeApi(callContext.copy(level = level), path, args)
                 }
             }
         }
