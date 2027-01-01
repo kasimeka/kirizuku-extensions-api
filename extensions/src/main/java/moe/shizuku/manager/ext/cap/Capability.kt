@@ -106,6 +106,24 @@ data class Capability(
                     "Block or allow app network access",
                 )
             )
+        val FIREWALL_ROOT =
+            register(
+                Capability(
+                    "firewall.root",
+                    RiskLevel.HIGH,
+                    "Firewall as root",
+                    "Block apps on Wi-Fi alone",
+                )
+            )
+        val NETWORK_HOLD =
+            register(
+                Capability(
+                    "network.hold",
+                    RiskLevel.HIGH,
+                    "Stay offline after a restart",
+                    "Keep the phone offline after a restart until the extension is ready",
+                )
+            )
         val DISPLAY =
             register(
                 Capability(
@@ -158,6 +176,15 @@ data class Capability(
                     RiskLevel.ELEVATED,
                     "Power & thermal",
                     "Read thermal telemetry and set power mode",
+                )
+            )
+        val POWER_CONTROL =
+            register(
+                Capability(
+                    "power.control",
+                    RiskLevel.HIGH,
+                    "Charging and CPU",
+                    "Stop charging at a limit and lower the speed of the processor",
                 )
             )
         val DEVICE_INFO =
@@ -239,6 +266,15 @@ data class Capability(
                     RiskLevel.HIGH,
                     "Write files",
                     "Create, rename, edit, move, copy, archive, and delete files",
+                )
+            )
+        val FILES_ROOT =
+            register(
+                Capability(
+                    "files.root",
+                    RiskLevel.HIGH,
+                    "System files and app data",
+                    "Open and change system files and every app's private files, which is as much as root itself",
                 )
             )
         val INSTALLER =
@@ -329,6 +365,15 @@ data class Capability(
                     RiskLevel.ELEVATED,
                     "Screenshots",
                     "Take pictures of the screen and save them",
+                )
+            )
+        val SCREENSHOT_SECURE =
+            register(
+                Capability(
+                    "screenshot.secure",
+                    RiskLevel.HIGH,
+                    "Protected windows",
+                    "Show in screenshots what apps keep out of them, such as a banking app",
                 )
             )
         val FOREGROUND =

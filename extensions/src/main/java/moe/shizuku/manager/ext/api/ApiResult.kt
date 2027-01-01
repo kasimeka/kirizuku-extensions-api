@@ -1,6 +1,7 @@
 package moe.shizuku.manager.ext.api
 
 import java.io.FileNotFoundException
+import java.nio.file.AccessDeniedException
 import moe.shizuku.manager.ext.vm.LuaValue
 
 /**
@@ -73,6 +74,8 @@ object ApiResult {
             error(e)
         } catch (e: FileNotFoundException) {
             error(ApiErrorCode.NOT_FOUND, e.message ?: "not found")
+        } catch (e: AccessDeniedException) {
+            error(ApiErrorCode.DENIED, e.message ?: "not allowed")
         } catch (e: Exception) {
             error(ApiErrorCode.FAILED, e.message ?: e.javaClass.simpleName)
         }

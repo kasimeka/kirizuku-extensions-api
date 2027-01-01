@@ -60,6 +60,9 @@ typealias ApiFollower = ApiCall.() -> Followed?
 /** Which capabilities a call needs, for a function where its arguments decide that. */
 typealias ApiNeeds = ApiCall.() -> Set<Capability>
 
+/** Throws [ApiException] while a call can come to nothing, whatever the user allows. */
+typealias ApiCheck = ApiCall.() -> Unit
+
 /**
  * The host's side of one or more functions of `kiri.<name>`; each answers with its value or throws
  * [ApiException].
@@ -68,16 +71,27 @@ class ApiNamespace(
     val name: String,
     val handlers: Map<String, ApiHandler>,
     val followers: Map<String, ApiFollower> = emptyMap(),
-    val needs: Map<String, ApiNeeds> = emptyMap(),
+    val needs: Map<String, ApiNeeds>,
+    val checks: Map<String, ApiCheck>,
 )
 
 class ApiNamespaceBuilder {
     internal val handlers = mutableMapOf<String, ApiHandler>()
     internal val followers = mutableMapOf<String, ApiFollower>()
     internal val needs = mutableMapOf<String, ApiNeeds>()
+    internal val checks = mutableMapOf<String, ApiCheck>()
 
     fun on(method: String, handler: ApiHandler) {
         check(handlers.put(method, handler) == null) { "'$method' has two handlers" }
+    }
+
+    /** As [on], for a function that [check] refuses before the user is asked, and again after. */
+    fun onChecked(method: String, check: ApiCheck, handler: ApiHandler) {
+        on(method) {
+            check()
+            handler()
+        }
+        checks[method] = check
     }
 
     /** As [on], for a function that `kiri.follow` takes. */
@@ -95,5 +109,5 @@ class ApiNamespaceBuilder {
 
 fun apiNamespace(name: String, fill: ApiNamespaceBuilder.() -> Unit): ApiNamespace =
     ApiNamespaceBuilder().apply(fill).let {
-        ApiNamespace(name, it.handlers, it.followers, it.needs)
+        ApiNamespace(name, it.handlers, it.followers, it.needs, it.checks)
     }

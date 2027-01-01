@@ -9,12 +9,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import moe.shizuku.manager.ext.FakeSharedPreferences
+import moe.shizuku.manager.ext.api.ApiErrorCode
 import moe.shizuku.manager.ext.api.ApiNamespace
 import moe.shizuku.manager.ext.api.ApiNeeds
 import moe.shizuku.manager.ext.api.Changes
 import moe.shizuku.manager.ext.api.Followed
 import moe.shizuku.manager.ext.api.apiNamespace
 import moe.shizuku.manager.ext.api.lua
+import moe.shizuku.manager.ext.api.refuse
 import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.cap.CapabilityRegistry
 import moe.shizuku.manager.ext.cap.ExtensionGrant
@@ -30,7 +32,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The public API through the real Lua VM, prelude, session and registry, with a namespace of two
+ * The public API through the real Lua VM, prelude, session and registry, with a namespace of a few
  * functions.
  */
 class PublicApiSessionTest {
@@ -39,7 +41,7 @@ class PublicApiSessionTest {
 
     private val files: ApiNamespace =
         apiNamespace("files") {
-            on("read_text") {
+            onNeeding("read_text", { setOf(Capability.FILES_READ) }) {
                 called += "read_text"
                 pickedUri("path").lua()
             }
@@ -47,7 +49,11 @@ class PublicApiSessionTest {
                 called += "status"
                 LuaValue.Nil
             }
-            on("mkdir") {
+            onChecked("set_system_writable", { refuse(ApiErrorCode.UNAVAILABLE, "no root") }) {
+                called += "set_system_writable"
+                LuaValue.Nil
+            }
+            onNeeding("mkdir", { setOf(Capability.FILES_WRITE) }) {
                 called += "mkdir"
                 LuaValue.Nil
             }
@@ -151,6 +157,14 @@ class PublicApiSessionTest {
         assertEquals("true", run("""return kiri.files.status().ok"""))
         assertEquals(listOf("status"), called)
         assertEquals(emptyList<Capability>(), asked)
+    }
+
+    @Test
+    fun `nobody is asked for what cannot work now`() {
+        val body = """return kiri.files.set_system_writable({ writable = true }).error.code"""
+        assertEquals("unavailable", run(body, setOf(Capability.FILES_ROOT)))
+        assertEquals(emptyList<Capability>(), asked)
+        assertEquals(emptyList<String>(), called)
     }
 
     @Test

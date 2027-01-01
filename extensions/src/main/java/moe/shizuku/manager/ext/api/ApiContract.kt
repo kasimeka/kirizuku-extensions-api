@@ -140,13 +140,28 @@ object ApiContract {
                     declared("stop_search")
                     followed("found")
                     followed("found_paths")
-                    prompted("list", "names", "search", "stat", "preview", "read_text", "open")
-                    prompted("archive_entries", "open_with", "share", "install")
+                    byArguments(
+                        listOf(Capability.FILES_ROOT),
+                        ApiMethod.Gate.PROMPTED,
+                        "list",
+                        "names",
+                        "search",
+                        "stat",
+                        "preview",
+                        "read_text",
+                        "open",
+                        "archive_entries",
+                        "open_with",
+                        "share",
+                        "install",
+                    )
                 },
                 namespace("files", Capability.FILES_WRITE) {
                     declared("resolve", "cancel")
                     followed("job")
-                    prompted(
+                    byArguments(
+                        listOf(Capability.FILES_ROOT),
+                        ApiMethod.Gate.PROMPTED,
                         "mkdir",
                         "create_file",
                         "rename",
@@ -165,6 +180,13 @@ object ApiContract {
                 namespace("gallery", Capability.GALLERY) { declared("save") },
                 namespace("storage", Capability.STORAGE) {
                     declared("write", "open", "list", "share", "delete")
+                },
+                namespace("files", Capability.FILES_ROOT) {
+                    declared("system")
+                    prompted("set_system_writable")
+                },
+                namespace("firewall", Capability.FIREWALL_ROOT) {
+                    prompted("set_wifi_blocked")
                 },
                 namespace("firewall", Capability.FIREWALL) {
                     declared("status", "rules")
@@ -196,6 +218,10 @@ object ApiContract {
                     declared("theme", "styles", "wallpaper_seed")
                     prompted("apply_preset", "apply_wallpaper")
                 },
+                namespace("network_hold", Capability.NETWORK_HOLD) {
+                    declared("status", "ready", "unset")
+                    prompted("set")
+                },
                 namespace("notifications", Capability.NOTIFICATIONS) {
                     declared("status", "show", "cancel")
                 },
@@ -205,6 +231,10 @@ object ApiContract {
                 },
                 namespace("power", Capability.POWER_ACTIONS) {
                     prompted("reboot", "shutdown", "screen_off", "restart_system_ui")
+                },
+                namespace("power", Capability.POWER_CONTROL) {
+                    declared("charging", "cpu")
+                    prompted("set_charge_limit", "set_cpu", "reset_cpu")
                 },
                 namespace("prefs", Capability.PREFS) {
                     declared("get", "set", "delete", "keys")
@@ -221,7 +251,12 @@ object ApiContract {
                 },
                 namespace("screenshot", Capability.SCREENSHOT) {
                     declared("status")
-                    prompted("check", "take")
+                    byArguments(
+                        listOf(Capability.SCREENSHOT_SECURE),
+                        ApiMethod.Gate.PROMPTED,
+                        "check",
+                        "take",
+                    )
                 },
                 namespace("settings", Capability.SETTINGS) {
                     declaredByAny(

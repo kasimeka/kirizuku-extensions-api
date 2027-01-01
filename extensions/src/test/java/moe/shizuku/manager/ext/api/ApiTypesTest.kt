@@ -11,7 +11,7 @@ import org.junit.Test
 class ApiTypesTest {
     private val function = Regex("(?m)^function (\\w+)\\.(\\w+)\\(")
     private val needs =
-        Regex("--- Needs (`[\\w.]+`(?:(?:, | or )`[\\w.]+`)*)(, and asks the user)?\\.")
+        Regex("--- Needs (`[\\w.]+`(?:(?:, | or | and maybe )`[\\w.]+`)*)(, and asks the user)?\\.")
     private val named = Regex("`([\\w.]+)`")
 
     private fun typed(): Map<String, String> {

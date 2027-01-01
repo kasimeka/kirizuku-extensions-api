@@ -2,6 +2,7 @@ package moe.shizuku.manager.ext.cap
 
 import moe.shizuku.manager.ext.api.ApiArgs
 import moe.shizuku.manager.ext.api.ApiCall
+import moe.shizuku.manager.ext.api.ApiCheck
 import moe.shizuku.manager.ext.api.ApiContract
 import moe.shizuku.manager.ext.api.ApiErrorCode
 import moe.shizuku.manager.ext.api.ApiException
@@ -58,6 +59,12 @@ class CapabilityRegistry(
         }
     }
 
+    private val checks: Map<String, ApiCheck> = buildMap {
+        for (namespace in namespaces) {
+            for ((name, check) in namespace.checks) put("${namespace.name}.$name", check)
+        }
+    }
+
     /** The public functions this host answers. */
     val apiPaths: Set<String>
         get() = handlers.keys
@@ -87,6 +94,7 @@ class CapabilityRegistry(
      */
     fun prompts(ctx: CallContext, path: String, args: LuaValue): Set<Capability> {
         val method = apiMethod(ctx, path)
+        checks[path]?.invoke(call(ctx, path, args))
         val needed =
             when (method.needs) {
                 ApiMethod.Needs.ANY -> setOf(method.capability)
@@ -105,7 +113,7 @@ class CapabilityRegistry(
         if (undeclared.isNotEmpty()) {
             refuse(
                 ApiErrorCode.DENIED,
-                "for these apps kiri.$path needs " +
+                "with these arguments kiri.$path needs " +
                     undeclared.joinToString(" and ") { "'${it.id}'" } +
                     " in the manifest's capabilities",
             )
