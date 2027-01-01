@@ -204,7 +204,7 @@ object ApiContract {
                     instant("list", "toggle", "clear")
                 },
                 namespace("power", Capability.POWER_ACTIONS) {
-                    prompted("reboot", "shutdown", "screen_off")
+                    prompted("reboot", "shutdown", "screen_off", "restart_system_ui")
                 },
                 namespace("prefs", Capability.PREFS) {
                     declared("get", "set", "delete", "keys")

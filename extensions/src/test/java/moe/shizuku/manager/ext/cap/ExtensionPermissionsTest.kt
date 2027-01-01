@@ -323,6 +323,49 @@ class ExtensionPermissionsTest {
         assertEquals(listOf("set_density"), calls)
     }
 
+    @Test
+    fun `being allowed ADB is not being allowed root`() {
+        var level = PermissionLevel.ADB
+        val permissions = ExtensionPermissions(FakeSharedPreferences(), { level }) { 1_000 }
+        val id = requireNotNull(ExtensionId.parse("one"))
+        permissions.record(id, Capability.APPOPS, ExtensionGrant.Permanent)
+        permissions.record(id, Capability.FIREWALL, ExtensionGrant.Permanent, PermissionLevel.ROOT)
+        permissions.record(
+            id,
+            Capability.DISPLAY,
+            ExtensionGrant.Timed(2_000),
+            PermissionLevel.ROOT,
+        )
+        assertEquals(setOf(Capability.APPOPS, Capability.FIREWALL), permissions.allowed(id))
+
+        level = PermissionLevel.ROOT
+        assertEquals(setOf(Capability.FIREWALL, Capability.DISPLAY), permissions.allowed(id))
+    }
+
+    @Test
+    fun `refusing root leaves ADB, and taking ADB away takes root away`() {
+        val permissions =
+            ExtensionPermissions(FakeSharedPreferences(), { PermissionLevel.ROOT }) { 1_000 }
+        val id = requireNotNull(ExtensionId.parse("one"))
+        listOf(Capability.APPOPS, Capability.FIREWALL).forEach {
+            permissions.record(id, it, ExtensionGrant.Permanent)
+        }
+
+        permissions.record(id, Capability.APPOPS, ExtensionGrant.Denied)
+        permissions.revoke(id, Capability.FIREWALL, PermissionLevel.ADB)
+
+        assertEquals(emptyMap<Capability, ExtensionGrant>(), permissions.listGrants(id))
+        assertEquals(
+            mapOf(Capability.APPOPS to ExtensionGrant.Permanent),
+            permissions.listGrants(id, PermissionLevel.ADB),
+        )
+    }
+
+    private fun ExtensionPermissions.allowed(id: ExtensionId): Set<Capability> =
+        listOf(Capability.APPOPS, Capability.FIREWALL, Capability.DISPLAY)
+            .filter { check(id, it) }
+            .toSet()
+
     private companion object {
         /** The first prompt comes with the VM's start. */
         const val PROMPTS_MS_MAX = 3_000L
@@ -337,6 +380,12 @@ class ExtensionPermissionsTest {
         permissions.record(first, Capability.APPOPS, ExtensionGrant.Timed(2_000))
         permissions.record(second, Capability.APPOPS, ExtensionGrant.Permanent)
         permissions.record(second, Capability.FIREWALL, ExtensionGrant.Timed(3_000))
+        permissions.record(
+            second,
+            Capability.FIREWALL,
+            ExtensionGrant.Timed(4_000),
+            PermissionLevel.ROOT,
+        )
 
         permissions.replace(listOf(first, second), new)
 
@@ -346,6 +395,10 @@ class ExtensionPermissionsTest {
                 Capability.FIREWALL to ExtensionGrant.Timed(3_000),
             ),
             permissions.listGrants(new),
+        )
+        assertEquals(
+            mapOf(Capability.FIREWALL to ExtensionGrant.Timed(4_000)),
+            permissions.listGrants(new, PermissionLevel.ROOT),
         )
         assertTrue(permissions.listGrants(first).isEmpty())
         assertTrue(permissions.listGrants(second).isEmpty())

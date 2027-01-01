@@ -731,7 +731,7 @@ local API_ENUMS = {
       "FIDELITY",
     },
   },
-  power = { reboot_mode = { "normal", "recovery", "bootloader" } },
+  power = { reboot_mode = { "normal", "recovery", "bootloader", "soft" } },
   foreground = {
     event = { "changed", "grace_ended", "grace_skipped" },
   },

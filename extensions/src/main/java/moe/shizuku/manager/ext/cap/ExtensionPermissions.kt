@@ -16,18 +16,39 @@ sealed interface ExtensionGrant {
     data object Denied : ExtensionGrant
 }
 
+/**
+ * What the server that an extension acts through can do. Being allowed one is not being allowed the
+ * other.
+ */
+enum class PermissionLevel(internal val keyPrefix: String) {
+    ADB(""),
+
+    /** No extension's id has a slash in it. */
+    ROOT("root/"),
+}
+
 /** Persists per-extension runtime grants for elevated and high-risk capabilities. */
 class ExtensionPermissions(
     private val prefs: SharedPreferences,
+    /** That of the server that runs now, for which every question is unless it names another. */
+    val serverLevel: () -> PermissionLevel = { PermissionLevel.ADB },
     private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
     constructor(
-        context: Context
-    ) : this(context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
+        context: Context,
+        serverLevel: () -> PermissionLevel,
+    ) : this(
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+        serverLevel,
+    )
 
-    fun check(extensionId: ExtensionId, capability: Capability): Boolean {
+    fun check(
+        extensionId: ExtensionId,
+        capability: Capability,
+        level: PermissionLevel = serverLevel(),
+    ): Boolean {
         if (capability.risk == RiskLevel.STANDARD) return true
-        val key = keyFor(extensionId, capability)
+        val key = keyFor(extensionId, capability, level)
         val raw = prefs.getString(key, null) ?: return false
         return when {
             raw == PERMANENT -> true
@@ -44,19 +65,35 @@ class ExtensionPermissions(
         }
     }
 
-    fun record(extensionId: ExtensionId, capability: Capability, grant: ExtensionGrant) {
-        val key = keyFor(extensionId, capability)
+    /**
+     * Root can do all that ADB can: allowing root for good allows ADB, and taking ADB away takes
+     * root away.
+     */
+    fun record(
+        extensionId: ExtensionId,
+        capability: Capability,
+        grant: ExtensionGrant,
+        level: PermissionLevel = serverLevel(),
+    ) {
+        val key = keyFor(extensionId, capability, level)
         when (grant) {
-            ExtensionGrant.Permanent -> prefs.edit { putString(key, PERMANENT) }
+            ExtensionGrant.Permanent ->
+                prefs.edit {
+                    putString(key, PERMANENT)
+                    putString(keyFor(extensionId, capability, PermissionLevel.ADB), PERMANENT)
+                }
             is ExtensionGrant.Timed ->
                 prefs.edit { putString(key, "$UNTIL_PREFIX${grant.expiresAtMs}") }
             ExtensionGrant.Once -> Unit
-            ExtensionGrant.Denied -> prefs.edit { remove(key) }
+            ExtensionGrant.Denied -> revoke(extensionId, capability, level)
         }
     }
 
-    fun listGrants(extensionId: ExtensionId): Map<Capability, ExtensionGrant> {
-        val prefix = "${extensionId.value}:"
+    fun listGrants(
+        extensionId: ExtensionId,
+        level: PermissionLevel = serverLevel(),
+    ): Map<Capability, ExtensionGrant> {
+        val prefix = keyPrefix(extensionId, level)
         val now = clockMs()
         val result = linkedMapOf<Capability, ExtensionGrant>()
         prefs.all.forEach { (key, value) ->
@@ -76,13 +113,20 @@ class ExtensionPermissions(
         return result
     }
 
-    fun revoke(extensionId: ExtensionId, capability: Capability) {
-        prefs.edit { remove(keyFor(extensionId, capability)) }
+    fun revoke(
+        extensionId: ExtensionId,
+        capability: Capability,
+        level: PermissionLevel = serverLevel(),
+    ) {
+        prefs.edit {
+            remove(keyFor(extensionId, capability, PermissionLevel.ROOT))
+            if (level == PermissionLevel.ADB) remove(keyFor(extensionId, capability, level))
+        }
     }
 
     fun revokeAll(extensionId: ExtensionId) {
-        val prefix = "${extensionId.value}:"
-        val keys = prefs.all.keys.filter { it.startsWith(prefix) }
+        val prefixes = PermissionLevel.entries.map { keyPrefix(extensionId, it) }
+        val keys = prefs.all.keys.filter { key -> prefixes.any(key::startsWith) }
         if (keys.isEmpty()) return
         prefs.edit { keys.forEach(::remove) }
     }
@@ -91,16 +135,20 @@ class ExtensionPermissions(
      * Gives [new] what the user allowed [old], the longest where several had the same permission.
      */
     fun replace(old: List<ExtensionId>, new: ExtensionId) {
-        val moving = old.map(::listGrants).filter { it.isNotEmpty() }
+        PermissionLevel.entries.forEach { level -> replaceAt(level, old, new) }
+        old.forEach(::revokeAll)
+    }
+
+    private fun replaceAt(level: PermissionLevel, old: List<ExtensionId>, new: ExtensionId) {
+        val moving = old.map { listGrants(it, level) }.filter { it.isNotEmpty() }
         if (moving.isEmpty()) return
-        val allowed = moving + listGrants(new)
+        val allowed = moving + listGrants(new, level)
         val longest =
             allowed
                 .flatMap { it.entries }
                 .groupBy({ it.key }, { it.value })
                 .mapValues { (_, grants) -> grants.maxBy(::expiresAtMs) }
-        longest.forEach { (capability, grant) -> record(new, capability, grant) }
-        old.forEach(::revokeAll)
+        longest.forEach { (capability, grant) -> record(new, capability, grant, level) }
     }
 
     private fun expiresAtMs(grant: ExtensionGrant): Long =
@@ -111,8 +159,14 @@ class ExtensionPermissions(
             ExtensionGrant.Denied -> 0
         }
 
-    private fun keyFor(extensionId: ExtensionId, capability: Capability): String =
-        "${extensionId.value}:${capability.id}"
+    private fun keyFor(
+        extensionId: ExtensionId,
+        capability: Capability,
+        level: PermissionLevel,
+    ): String = keyPrefix(extensionId, level) + capability.id
+
+    private fun keyPrefix(extensionId: ExtensionId, level: PermissionLevel): String =
+        "${level.keyPrefix}${extensionId.value}:"
 
     companion object {
         private const val PREFS_NAME = "ext_permissions"

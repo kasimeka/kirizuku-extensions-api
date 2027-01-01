@@ -36,6 +36,7 @@ import moe.shizuku.manager.ext.cap.CapabilityRegistry
 import moe.shizuku.manager.ext.cap.CoreFunctions
 import moe.shizuku.manager.ext.cap.ExtensionGrant
 import moe.shizuku.manager.ext.cap.ExtensionPermissions
+import moe.shizuku.manager.ext.cap.PermissionLevel
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ExtensionManifest
 import moe.shizuku.manager.ext.ui.AppListEvent
@@ -86,6 +87,8 @@ data class UiPermissionRequest(
     val extensionName: String,
     val capability: Capability,
     val method: String,
+    /** What is asked for: to act with the powers of ADB, or as root. */
+    val level: PermissionLevel,
     /** Tells one request from the next, since the same can be asked again. */
     val number: Int,
 )
@@ -673,8 +676,16 @@ class ExtensionSession(
 
     private suspend fun prompt(required: Capability, method: String): Boolean {
         permissionsAsked += 1
+        val level = permissions?.serverLevel?.invoke() ?: PermissionLevel.ADB
         val req =
-            UiPermissionRequest(manifest.id, manifest.name, required, method, permissionsAsked)
+            UiPermissionRequest(
+                manifest.id,
+                manifest.name,
+                required,
+                method,
+                level,
+                permissionsAsked,
+            )
         logger.log(
             ExtensionLogEvent.PERMISSION_PROMPTED,
             manifest.id.value,
@@ -695,8 +706,10 @@ class ExtensionSession(
                     val _ = takePermission(req)
                 }
             }
-        permissions?.record(manifest.id, required, grant)
-        if (grant == ExtensionGrant.Denied) {
+        permissions?.record(manifest.id, required, grant, level)
+        // A yes to ADB must not reach a root server that came while the question was open.
+        val levelNow = permissions?.serverLevel?.invoke() ?: level
+        if (grant == ExtensionGrant.Denied || levelNow > level) {
             logger.log(
                 ExtensionLogEvent.PERMISSION_DENIED,
                 manifest.id.value,
