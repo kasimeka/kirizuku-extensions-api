@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 
 internal class FakeSharedPreferences : SharedPreferences {
     private val data = linkedMapOf<String, Any?>()
+    private val listeners = mutableSetOf<SharedPreferences.OnSharedPreferenceChangeListener>()
 
     override fun getAll(): MutableMap<String, *> = data.toMutableMap()
 
@@ -67,14 +68,23 @@ internal class FakeSharedPreferences : SharedPreferences {
                 if (cleared) data.clear()
                 removed.forEach { data.remove(it) }
                 pending.forEach { (k, v) -> if (v == null) data.remove(k) else data[k] = v }
+                (removed + pending.keys).forEach { key ->
+                    listeners.toList().forEach {
+                        it.onSharedPreferenceChanged(this@FakeSharedPreferences, key)
+                    }
+                }
             }
         }
 
     override fun registerOnSharedPreferenceChangeListener(
         listener: SharedPreferences.OnSharedPreferenceChangeListener?
-    ) = Unit
+    ) {
+        listener?.let(listeners::add)
+    }
 
     override fun unregisterOnSharedPreferenceChangeListener(
         listener: SharedPreferences.OnSharedPreferenceChangeListener?
-    ) = Unit
+    ) {
+        listeners.remove(listener)
+    }
 }

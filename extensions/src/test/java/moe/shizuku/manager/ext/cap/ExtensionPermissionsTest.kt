@@ -69,6 +69,21 @@ class ExtensionPermissionsTest {
     }
 
     @Test
+    fun `every answer is told, whoever gave it`() {
+        val permissions = ExtensionPermissions(FakeSharedPreferences()) { 1_000L }
+        val extension = requireNotNull(ExtensionId.parse("demo"))
+        var told = 0
+        permissions.onChange { told += 1 }
+
+        permissions.record(extension, Capability.WIFI, ExtensionGrant.Permanent)
+        val afterAllowing = told
+        permissions.revoke(extension, Capability.WIFI)
+
+        assertTrue(afterAllowing > 0)
+        assertTrue(told > afterAllowing)
+    }
+
+    @Test
     fun `session prompts on sensitive await and caches permanent grant`() {
         val prefs = FakeSharedPreferences()
         val perms = ExtensionPermissions(prefs) { 10_000L }

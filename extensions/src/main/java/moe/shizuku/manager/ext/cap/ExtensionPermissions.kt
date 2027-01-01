@@ -42,6 +42,20 @@ class ExtensionPermissions(
         serverLevel,
     )
 
+    /** Held here, as the preferences hold theirs weakly. */
+    private var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
+    /**
+     * Has [changed] called, on the main thread, whenever something was allowed or taken away,
+     * whoever did it.
+     */
+    fun onChange(changed: () -> Unit) {
+        val next = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> changed() }
+        listener?.let(prefs::unregisterOnSharedPreferenceChangeListener)
+        listener = next
+        prefs.registerOnSharedPreferenceChangeListener(next)
+    }
+
     fun check(
         extensionId: ExtensionId,
         capability: Capability,
@@ -53,13 +67,10 @@ class ExtensionPermissions(
         return when {
             raw == PERMANENT -> true
             raw.startsWith(UNTIL_PREFIX) -> {
+                // One that ended stays until the next answer: removing it here could take a newer
+                // one.
                 val expiresAtMs = raw.removePrefix(UNTIL_PREFIX).toLongOrNull()
-                if (expiresAtMs != null && expiresAtMs > clockMs()) {
-                    true
-                } else {
-                    prefs.edit { remove(key) }
-                    false
-                }
+                expiresAtMs != null && expiresAtMs > clockMs()
             }
             else -> false
         }

@@ -255,7 +255,12 @@ class PublicApiSessionTest {
                 0
             }
         val id = manifest(emptySet()).id
-        permissions.record(id, Capability.APPS_MANAGE, ExtensionGrant.Permanent, PermissionLevel.ADB)
+        permissions.record(
+            id,
+            Capability.APPS_MANAGE,
+            ExtensionGrant.Permanent,
+            PermissionLevel.ADB,
+        )
 
         val body = """return kiri.apps.set_frozen({ apps = { "a" } }).error.code"""
         val answer = run(body, setOf(Capability.APPS_MANAGE), permissions = permissions)

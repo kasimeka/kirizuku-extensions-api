@@ -509,9 +509,13 @@ class ExtensionSession(
         }
         val invoke: suspend () -> LuaValue = {
             withContext(hostDispatcher) {
-                // The call waited for its turn, and a server with more power may have come meanwhile.
+                // The call waited for its turn, and a server with more power may have come
+                // meanwhile.
                 if (asked.isNotEmpty() && serverLevel() > level) {
-                    ApiResult.error(ApiErrorCode.DENIED, "Shizuku runs as root since this was allowed")
+                    ApiResult.error(
+                        ApiErrorCode.DENIED,
+                        "Shizuku runs as root since this was allowed",
+                    )
                 } else {
                     capabilities.invokeApi(callContext, path, args)
                 }
