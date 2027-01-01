@@ -501,20 +501,28 @@ class ExtensionSession(
             } catch (e: ApiException) {
                 return ApiResult.error(e)
             }
-        // Read before the answers are, which then hold for this level at least.
-        val level = serverLevel()
-        val refused = asked.firstOrNull { !isAllowed(it, path) }
-        if (refused != null) {
-            return ApiResult.error(ApiErrorCode.DENIED, "permission denied: ${refused.label}")
+        var level = serverLevel()
+        for (capability in asked) {
+            // The server can change between the answers, and the call is allowed what each of them is.
+            level =
+                minOf(
+                    level,
+                    allowedAt(capability, path)
+                        ?: return ApiResult.error(
+                            ApiErrorCode.DENIED,
+                            "permission denied: ${capability.label}",
+                        ),
+                )
         }
+        val allowed = level
         val invoke: suspend () -> LuaValue = {
             withContext(hostDispatcher) {
                 // The call waited for its turn, and a server with more power may have come
                 // meanwhile.
-                if (asked.isNotEmpty() && serverLevel() > level) {
+                if (asked.isNotEmpty() && serverLevel() > allowed) {
                     ApiResult.error(ApiErrorCode.DENIED, LuaVmBoot.ROOT_SINCE)
                 } else {
-                    capabilities.invokeApi(callContext.copy(level = level), path, args)
+                    capabilities.invokeApi(callContext.copy(level = allowed), path, args)
                 }
             }
         }
@@ -526,12 +534,19 @@ class ExtensionSession(
     private fun serverLevel(): PermissionLevel =
         permissions?.serverLevel?.invoke() ?: PermissionLevel.ADB
 
-    /** By an earlier answer of the user, or by the one they give now. */
-    private suspend fun isAllowed(capability: Capability, path: String): Boolean {
+    /**
+     * What the user allows it for, by an earlier answer or by the one they give now; null when they
+     * refuse.
+     */
+    private suspend fun allowedAt(capability: Capability, path: String): PermissionLevel? {
         val canAsk = permissions != null || permissionHandler != null
-        return !canAsk ||
-            permissions?.check(manifest.id, capability) == true ||
-            requestGrant(capability, path)
+        return if (canAsk) grantedAt(capability) ?: requestGrant(capability, path)
+        else serverLevel()
+    }
+
+    private fun grantedAt(capability: Capability): PermissionLevel? {
+        val level = serverLevel()
+        return level.takeIf { permissions?.check(manifest.id, capability, it) == true }
     }
 
     /**
@@ -681,13 +696,11 @@ class ExtensionSession(
             .await()
     }
 
-    /** Asks the user, unless a call before this one got a lasting grant; false when they refuse. */
-    private suspend fun requestGrant(required: Capability, method: String): Boolean =
-        promptTurn.withLock {
-            permissions?.check(manifest.id, required) == true || prompt(required, method)
-        }
+    /** Asks the user, unless a call before this one got a lasting grant; null when they refuse. */
+    private suspend fun requestGrant(required: Capability, method: String): PermissionLevel? =
+        promptTurn.withLock { grantedAt(required) ?: prompt(required, method) }
 
-    private suspend fun prompt(required: Capability, method: String): Boolean {
+    private suspend fun prompt(required: Capability, method: String): PermissionLevel? {
         permissionsAsked += 1
         val level = serverLevel()
         val req =
@@ -727,7 +740,7 @@ class ExtensionSession(
                 manifest.id.value,
                 ExtensionLogContext(slice = required.id, method = method),
             )
-            return false
+            return null
         }
         logger.log(
             ExtensionLogEvent.PERMISSION_GRANTED,
@@ -738,7 +751,7 @@ class ExtensionSession(
                 detail = grant.javaClass.simpleName,
             ),
         )
-        return true
+        return level
     }
 
     override fun close() {

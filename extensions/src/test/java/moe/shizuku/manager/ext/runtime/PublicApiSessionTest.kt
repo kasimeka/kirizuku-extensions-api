@@ -269,6 +269,29 @@ class PublicApiSessionTest {
     }
 
     @Test
+    fun `a yes to ADB does not reach root that was there before the question and is back after it`() {
+        val levels = ArrayDeque(listOf(PermissionLevel.ROOT, PermissionLevel.ADB))
+        val permissions =
+            ExtensionPermissions(
+                FakeSharedPreferences(),
+                { levels.removeFirstOrNull() ?: PermissionLevel.ROOT },
+            ) {
+                0
+            }
+        permissions.record(
+            manifest(emptySet()).id,
+            Capability.APPS_MANAGE,
+            ExtensionGrant.Permanent,
+            PermissionLevel.ADB,
+        )
+
+        val body = """return kiri.apps.set_frozen({ apps = { "a" } }).error.code"""
+        val answer = run(body, setOf(Capability.APPS_MANAGE), permissions = permissions)
+        assertEquals("denied", answer)
+        assertEquals(emptyList<String>(), called)
+    }
+
+    @Test
     fun `a call that shows its own review does not ask before it`() {
         val body = """return kiri.apps.uninstall({ apps = { "a" } }).ok"""
         assertEquals("true", run(body, capabilities = setOf(Capability.APPS_MANAGE)))
