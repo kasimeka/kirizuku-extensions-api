@@ -30,7 +30,12 @@ class ExtensionHeadlessRunner(
         /** Before each call that the hook makes to the app. */
         onHostCall: () -> Unit = {},
     ): LuaResult<LuaValue> {
-        val ctx = CallContext(extensionId = manifest.id, granted = manifest.capabilities)
+        val ctx =
+            CallContext(
+                extensionId = manifest.id,
+                granted = manifest.capabilities,
+                hasScreen = false,
+            )
         val answer = LuaVmBoot.hostCall(ctx, capabilities, permissions, moduleLoader)
         val hostCall = { slice: String, method: String, args: LuaValue ->
             if (slice != LuaVmBoot.REQUIRE_SLICE) onHostCall()

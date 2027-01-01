@@ -12,6 +12,8 @@ data class CallContext(
     val pickedUris: PickedUris = PickedUris(),
     val streams: ByteStreams = ByteStreams(),
     val lists: KeptLists = KeptLists(),
+    /** False for a hook: nobody need be there who asked for what it does. */
+    val hasScreen: Boolean = true,
 )
 
 /** What stands behind the functions directly on `kiri`, which need no capability. */
