@@ -148,7 +148,7 @@ data class Capability(
                     "power.actions",
                     RiskLevel.HIGH,
                     "Power actions",
-                    "Reboot, shut down, or turn off screen",
+                    "Reboot, shut down, turn off the screen, or restart System UI",
                 )
             )
         val POWER_THERMAL =
