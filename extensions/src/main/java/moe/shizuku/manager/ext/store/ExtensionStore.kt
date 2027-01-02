@@ -14,6 +14,7 @@ import moe.shizuku.manager.ext.cap.Capability
 import moe.shizuku.manager.ext.manifest.AccessibilityServiceId
 import moe.shizuku.manager.ext.manifest.AndroidSetting
 import moe.shizuku.manager.ext.manifest.ExtensionApp
+import moe.shizuku.manager.ext.manifest.ExtensionChannel
 import moe.shizuku.manager.ext.manifest.ExtensionHooks
 import moe.shizuku.manager.ext.manifest.ExtensionId
 import moe.shizuku.manager.ext.manifest.ExtensionManifest
@@ -122,7 +123,7 @@ class ExtensionStore(
                     InstalledExtension(
                         manifest = it.inFirstOf(languages()),
                         source = ExtensionSource.BuiltIn(prefix),
-                        enabled = prefs.getBoolean(enabledKey(id), it.defaultInstalled),
+                        enabled = prefs.getBoolean(enabledKey(id), it.startsOn),
                         hidden = prefs.getBoolean(hiddenKey(id), !it.defaultInstalled),
                         track = trackOf(id),
                     )
@@ -146,7 +147,7 @@ class ExtensionStore(
                     InstalledExtension(
                         manifest = it.inFirstOf(languages()),
                         source = ExtensionSource.User(dir),
-                        enabled = prefs.getBoolean(enabledKey(id), true),
+                        enabled = isEnabled(it.id),
                         hidden = prefs.getBoolean(hiddenKey(id), false),
                         track = trackOf(id),
                     )
@@ -172,7 +173,15 @@ class ExtensionStore(
         prefs.getString(headKey(id), null)?.let(ExtensionTrack.Head::decoded)
             ?: ExtensionTrack.Releases
 
-    fun isEnabled(id: ExtensionId): Boolean = prefs.getBoolean(enabledKey(id.value), true)
+    fun isEnabled(id: ExtensionId): Boolean {
+        val key = enabledKey(id.value)
+        return if (prefs.contains(key)) prefs.getBoolean(key, true) else id !in startingOff
+    }
+
+    /** Those that come with the app and stay off until the user turns them on. */
+    private val startingOff: Set<ExtensionId> by lazy {
+        listBuiltIn().map { it.manifest }.filterNot { it.startsOn }.mapTo(mutableSetOf()) { it.id }
+    }
 
     fun readEntrySource(extension: InstalledExtension): String {
         val entry = extension.manifest.entry
@@ -257,6 +266,7 @@ class ExtensionStore(
         if (!rootDir.exists() && !rootDir.mkdirs()) {
             return InstallResult.Err("cannot create extensions directory")
         }
+        val wasInstalled = File(rootDir, manifest.id.value).exists() && !isHidden(manifest.id)
         val staging = File(rootDir, ".installing-${manifest.id.value}")
         staging.deleteRecursively()
         if (!staging.mkdirs()) return InstallResult.Err("cannot create staging directory")
@@ -270,8 +280,10 @@ class ExtensionStore(
                     staging.deleteRecursively()
                     return@runCatching InstallResult.Err("cannot finalize extension directory")
                 }
+                // An update leaves one that is off as it is, and is no choice of the user's.
+                val isUpdate = listBuiltIn().any { it.manifest.id == manifest.id && !it.hidden } || wasInstalled
                 prefs.edit {
-                    putBoolean(enabledKey(manifest.id.value), true)
+                    if (!isUpdate) putBoolean(enabledKey(manifest.id.value), true)
                     putBoolean(hiddenKey(manifest.id.value), false)
                     when (track) {
                         ExtensionTrack.Releases -> remove(headKey(manifest.id.value))
@@ -485,7 +497,9 @@ class ExtensionStore(
                             )
                             .put("onShortcut", manifest.hooks.onShortcut)
                             .put("onAppChanged", manifest.hooks.onAppChanged)
-                            .put("onSettingChanged", manifest.hooks.onSettingChanged),
+                            .put("onSettingChanged", manifest.hooks.onSettingChanged)
+                            .put("onFirstAccess", manifest.hooks.onFirstAccess)
+                            .put("onNotificationAction", manifest.hooks.onNotificationAction),
                     )
                     .put("app", manifest.app?.toJson())
                     .put("watchedApps", JSONArray(manifest.watchedApps.map { it.value }))
@@ -494,6 +508,8 @@ class ExtensionStore(
                         manifest.settings.toJson(),
                     )
                     .put("accessibilityServices", manifest.accessibilityServices.toJson())
+                    .put("introduction", JSONArray(manifest.introduction))
+                    .put("channels", JSONArray(manifest.channels.map { it.toJson() }))
                     .put(
                         "translations",
                         JSONObject().also { all ->
@@ -549,6 +565,8 @@ class ExtensionStore(
                                 onShortcut = hooksObj.optBoolean("onShortcut", false),
                                 onAppChanged = hooksObj.optBoolean("onAppChanged", false),
                                 onSettingChanged = hooksObj.getBoolean("onSettingChanged"),
+                                onFirstAccess = hooksObj.getBoolean("onFirstAccess"),
+                                onNotificationAction = hooksObj.getBoolean("onNotificationAction"),
                             ),
                         repo =
                             if (obj.isNull("repo")) null else RepoName.parse(obj.getString("repo")),
@@ -564,6 +582,8 @@ class ExtensionStore(
                         accessibilityServices =
                             obj.getJSONObject("accessibilityServices")
                                 .listed(AccessibilityServiceId::parse),
+                        introduction = obj.getJSONArray("introduction").strings(),
+                        channels = ExtensionChannel.allFromJson(obj.getJSONArray("channels")),
                         translations = ManifestText.allFromJson(obj.optJSONObject("translations")),
                     )
                 }

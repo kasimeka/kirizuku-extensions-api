@@ -23,6 +23,8 @@ data class ExtensionHooks(
     val onShortcut: Boolean = false,
     val onAppChanged: Boolean = false,
     val onSettingChanged: Boolean = false,
+    val onFirstAccess: Boolean = false,
+    val onNotificationAction: Boolean = false,
 )
 
 data class ExtensionManifest(
@@ -47,14 +49,31 @@ data class ExtensionManifest(
     val settings: Map<AndroidSetting, ListedUse> = emptyMap(),
     /** The services that [Capability.ACCESSIBILITY] is for; empty without it. */
     val accessibilityServices: Map<AccessibilityServiceId, ListedUse> = emptyMap(),
-    /** [name] and [description] in other languages, by language tag. */
+    /**
+     * What it does, line by line, for the user to read before turning it on: one that comes with the
+     * app and has this is off until then.
+     */
+    val introduction: List<String> = emptyList(),
+    val channels: List<ExtensionChannel> = emptyList(),
+    /** Its texts in other languages, by language tag. */
     val translations: Map<String, ManifestText> = emptyMap(),
 ) {
-    /** Named and described in the closest of [languages]. */
-    fun inFirstOf(languages: List<String>): ExtensionManifest =
-        ManifestText.choose(languages, ManifestText(name, description), translations).let {
-            copy(name = it.name, description = it.description)
-        }
+    /** With its texts in the closest of [languages]. */
+    fun inFirstOf(languages: List<String>): ExtensionManifest {
+        val usual =
+            ManifestText(name, description, introduction, channels.associate { it.id to it.name })
+        val text = ManifestText.choose(languages, usual, translations)
+        return copy(
+            name = text.name,
+            description = text.description,
+            introduction = text.introduction,
+            channels = channels.map { it.copy(name = text.channels[it.id] ?: it.name) },
+        )
+    }
+
+    /** Of one that comes with the app. */
+    val startsOn: Boolean
+        get() = defaultInstalled && introduction.isEmpty()
 
     /** Whether the user, who agreed to [other], has to be asked before this one takes its place. */
     fun asksForMoreThan(other: ExtensionManifest): Boolean =

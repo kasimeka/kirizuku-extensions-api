@@ -64,6 +64,10 @@ object ApiContract {
 
     val methods: Map<String, ApiMethod> =
         listOf(
+                namespace("access", Capability.ACCESS_LOG) {
+                    declared("status", "stop", "clear")
+                    prompted("start", "read", "uses", "visits", "apps")
+                },
                 namespace("accessibility", Capability.ACCESSIBILITY) {
                     declaredByAny(
                         listOf(
@@ -205,7 +209,7 @@ object ApiContract {
                 },
                 namespace("lockdown", Capability.LOCKDOWN) {
                     declared("status")
-                    prompted("start")
+                    prompted("check", "start")
                 },
                 namespace("logcat", Capability.LOGCAT) {
                     followed("capture")
@@ -299,6 +303,10 @@ object ApiContract {
                     declared("telemetry")
                     followed("telemetry")
                     prompted("set_mode", "set_profile")
+                },
+                namespace("trial", Capability.TRIAL) {
+                    declared("status", "stop")
+                    prompted("start")
                 },
                 namespace("wifi", Capability.WIFI) {
                     declared("backup_name")

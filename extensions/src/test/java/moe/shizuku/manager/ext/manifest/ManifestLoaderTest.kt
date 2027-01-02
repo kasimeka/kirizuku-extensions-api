@@ -65,6 +65,28 @@ class ManifestLoaderTest {
     private fun watched(fields: String) = (watching(fields) as ManifestResult.Ok).manifest
 
     @Test
+    fun `one with an introduction is off until the user has read it`() {
+        assertEquals(true, watched("").startsOn)
+        val introduced = watched("""introduction = { "Keeps notes.", "Shows them." }""")
+        assertEquals(listOf("Keeps notes.", "Shows them."), introduced.introduction)
+        assertEquals(false, introduced.startsOn)
+        val many = (1..9).joinToString { "\"line $it\"" }
+        listOf("{ 1 }", "\"Keeps notes.\"", "{ $many }").forEach {
+            assertTrue("$it was taken", watching("introduction = $it") is ManifestResult.Err)
+        }
+    }
+
+    @Test
+    fun `channels need the permission to notify, and names of their own`() {
+        val one = """{ id = "news", name = "News", urgency = "high" }"""
+        val asks = """capabilities = { "notifications" }"""
+        assertEquals(listOf("news"), watched("$asks, channels = { $one }").channels.map { it.id })
+        assertTrue(watching("channels = { $one }") is ManifestResult.Err)
+        assertTrue(watching("$asks, channels = { $one, $one }") is ManifestResult.Err)
+        assertTrue(watching("""$asks, channels = { { id = "news" } }""") is ManifestResult.Err)
+    }
+
+    @Test
     fun `watched apps and their permission need each other`() {
         val asks = """capabilities = { "foreground" }"""
         val both = """$asks, watch_apps = { "com.bank", "com.shop" }"""

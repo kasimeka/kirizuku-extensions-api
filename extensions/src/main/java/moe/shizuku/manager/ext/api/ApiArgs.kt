@@ -186,11 +186,11 @@ class ApiArgs private constructor(private val fields: Map<String, LuaValue>) {
             }
             .toSet()
 
-    /** As [settings], each with the text it is to have. */
-    fun settingValues(name: String, countMax: Int): Map<AndroidSetting, String> =
+    /** As [settings], each with the text it is to have; null for one that is not to be there. */
+    fun settingValues(name: String, countMax: Int): Map<AndroidSetting, String?> =
         required(
             name,
-            optional(name, "1 to $countMax settings with a text of up to $TEXT_LENGTH_MAX") { value
+            optional(name, "1 to $countMax settings with false or a text of up to $TEXT_LENGTH_MAX") { value
                 ->
                 value
                     .asMapOrNull()
@@ -201,7 +201,8 @@ class ApiArgs private constructor(private val fields: Map<String, LuaValue>) {
                             text.asStrOrNull()?.takeIf {
                                 it.length <= TEXT_LENGTH_MAX && '\u0000' !in it
                             }
-                        setting to (wanted ?: return@optional null)
+                        if (wanted == null && text.asBoolOrNull() != false) return@optional null
+                        setting to wanted
                     }
                     ?.toMap()
             },

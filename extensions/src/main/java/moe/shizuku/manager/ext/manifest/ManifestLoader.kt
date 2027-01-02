@@ -87,11 +87,18 @@ object ManifestLoader {
 
         val description =
             map["description"].asStrOrNull()?.trim().orEmpty().take(ManifestText.DESC_LEN_MAX)
+        val introduction =
+            ManifestText.introductionOf(map["introduction"])
+                ?: return ManifestResult.Err("manifest.introduction must be a few short lines")
+        val channels =
+            ExtensionChannel.parseAll(map["channels"])
+                ?: return ManifestResult.Err(
+                    "manifest.channels must be 1 to ${ExtensionChannel.CHANNELS_MAX} of { id, name, urgency }"
+                )
+        val usual =
+            ManifestText(name, description, introduction, channels.associate { it.id to it.name })
         val translations =
-            when (
-                val parsed =
-                    ManifestText.parseAll(map["translations"], ManifestText(name, description))
-            ) {
+            when (val parsed = ManifestText.parseAll(map["translations"], usual)) {
                 is ManifestText.Parsed.Err -> return ManifestResult.Err(parsed.reason)
                 is ManifestText.Parsed.Ok -> parsed.translations
             }
@@ -148,7 +155,15 @@ object ManifestLoader {
                 onShortcut = hooksMap["on_shortcut"].asBoolOrNull() == true,
                 onAppChanged = hooksMap["on_app_changed"].asBoolOrNull() == true,
                 onSettingChanged = hooksMap["on_setting_changed"].asBoolOrNull() == true,
+                onFirstAccess = hooksMap["on_first_access"].asBoolOrNull() == true,
+                onNotificationAction = hooksMap["on_notification_action"].asBoolOrNull() == true,
             )
+
+        if (channels.isNotEmpty() && Capability.NOTIFICATIONS !in parsedCaps) {
+            return ManifestResult.Err(
+                "manifest.channels needs the capability '${Capability.NOTIFICATIONS.id}'"
+            )
+        }
 
         val app =
             when (
@@ -231,6 +246,8 @@ object ManifestLoader {
                 watchedApps = watchedApps,
                 settings = settings,
                 accessibilityServices = accessibilityServices,
+                introduction = introduction,
+                channels = channels,
                 translations = translations,
             )
         )

@@ -199,6 +199,7 @@ object LuaTestRunner {
                                     "running" to LuaValue.Bool(true),
                                     "uid" to LuaValue.of(2000),
                                 )
+                            "time_text" -> LuaValue.of("12:00")
                             else -> LuaValue.Nil
                         }
                     } else {

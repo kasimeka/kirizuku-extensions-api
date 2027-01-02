@@ -925,6 +925,10 @@ function kiri.shizuku_status()
   return kiri._core("shizuku_status", nil)
 end
 
+function kiri.time_text(at)
+  return kiri._core("time_text", { at = at })
+end
+
 function kiri.clipboard_copy(text, sensitive)
   return kiri._core("clipboard_copy", { text = text, sensitive = sensitive == true })
 end

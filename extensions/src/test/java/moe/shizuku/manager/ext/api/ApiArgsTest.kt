@@ -64,6 +64,8 @@ class ApiArgsTest {
             }
         val text = LuaValue.of("1")
         assertEquals(mapOf("system/a" to "1"), values("system/a" to text))
+        assertEquals("false takes it away", mapOf("system/a" to null), values("system/a" to false.lua()))
+        checkInvalid { values("system/a" to true.lua()) }
         checkInvalid { values() }
         checkInvalid { values("system/a" to LuaValue.of(1)) }
         checkInvalid { values("a" to text) }

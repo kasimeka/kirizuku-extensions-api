@@ -484,6 +484,24 @@ data class Capability(
                     "Lock apps until you confirm it's you. It cannot unlock them itself",
                 )
             )
+        val ACCESS_LOG =
+            register(
+                Capability(
+                    "access.log",
+                    RiskLevel.HIGH,
+                    "Watch what apps do",
+                    "Keep a log of the apps you open, and of when each app uses the camera, microphone, location, contacts, calendar or clipboard",
+                )
+            )
+        val TRIAL =
+            register(
+                Capability(
+                    "trial",
+                    RiskLevel.HIGH,
+                    "Test an app with its permissions blocked",
+                    "Block what an app may use for a while, and see what it tries. Afterwards everything is as it was",
+                )
+            )
         val AUTH =
             register(
                 Capability(
