@@ -247,7 +247,7 @@ object ApiContract {
                 },
                 namespace("profiles", Capability.PROFILES_CROSSING) {
                     declared("crossings")
-                    prompted("set_crossing")
+                    prompted("set_crossing", "reach", "set_connected", "set_directory_search")
                 },
                 namespace("quick_tiles", Capability.QUICKTILES) { declared("list", "set_enabled") },
                 namespace("ringer", Capability.RINGER) {

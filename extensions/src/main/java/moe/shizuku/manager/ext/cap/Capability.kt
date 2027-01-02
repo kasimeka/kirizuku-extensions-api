@@ -301,7 +301,7 @@ data class Capability(
                     "profiles.crossing",
                     RiskLevel.HIGH,
                     "Share with the work profile",
-                    "Let personal apps pick work files and photos, and work apps share to personal ones",
+                    "Let files, photos and links cross, connect apps, search the work directory, and see shared accounts",
                 )
             )
         val INSTALLER =
