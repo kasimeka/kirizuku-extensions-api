@@ -475,6 +475,24 @@ data class Capability(
                     "Show notifications under the extension's name",
                 )
             )
+        val LOCKDOWN =
+            register(
+                Capability(
+                    "lockdown",
+                    RiskLevel.HIGH,
+                    "Lock the phone down",
+                    "Lock apps until you confirm it's you. It cannot unlock them itself",
+                )
+            )
+        val AUTH =
+            register(
+                Capability(
+                    "auth",
+                    RiskLevel.STANDARD,
+                    "Confirm it's you",
+                    "Ask for your fingerprint or screen lock before it does something, and learn only whether you confirmed",
+                )
+            )
         val SWITCH =
             register(
                 Capability(

@@ -119,6 +119,7 @@ object ApiContract {
                     )
                     byArguments(others, ApiMethod.Gate.DECLARED, "uninstall")
                 },
+                namespace("auth", Capability.AUTH) { declared("status", "confirm") },
                 namespace("autostart", Capability.APPOPS) {
                     declared("status")
                     prompted("set_gate")
@@ -201,6 +202,10 @@ object ApiContract {
                     declared("cancel", "open_app")
                     followed("job")
                     prompted("start_server", "start")
+                },
+                namespace("lockdown", Capability.LOCKDOWN) {
+                    declared("status")
+                    prompted("start")
                 },
                 namespace("logcat", Capability.LOGCAT) {
                     followed("capture")
